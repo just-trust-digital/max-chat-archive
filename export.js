@@ -416,7 +416,7 @@
           stage(`Чат ${index + 1} из ${selected.length}: ${folder?'запись в папку':'создание ZIP'}…`);
           ArchiveFormat.add(zip, path, result, settings.format);
           const dates=result.messages.map(item=>ArchiveFormat.dateOf?.(item)).filter(Boolean).sort();
-          const summary = { ...identity, sourceUrl:result.sourceUrl || null, dateFrom:dates[0] || null,dateTo:dates.at(-1) || null,archiveFile:perChat?`max-archive-${path}.zip`:path, title: result.title, path, messages: result.messages.length, complete: result.complete, reason: result.reason, gaps: result.gaps, unknownDates, participants:result.participants?.length || 0,participantsStatus:result.participantsStatus || 'unavailable', history: result.history };
+          const summary = { ...identity, sourceUrl:result.sourceUrl || null, dateFrom:dates[0] || null,dateTo:dates.at(-1) || null,archiveFile:perChat?`max-archive-${path}.zip`:path, title: result.title, path, messages: result.messages.length, complete: result.complete, reason: result.reason, gaps: result.gaps, unknownDates, hasContact:!!result.contact?.phone, participants:result.participants?.length || 0,participantsStatus:result.participantsStatus || 'unavailable', history: result.history };
           if (perChat) {
             ArchiveFormat.addIndex(zip,[summary],settings.format);
             zip.add('report.json', JSON.stringify({ ...report, chats: [summary], skippedMedia: report.skippedMedia.slice(skippedBefore), convertedImages:(report.convertedImages || []).slice(convertedBefore), conversionErrors:(report.conversionErrors || []).slice(conversionErrorsBefore), mediaBytes: chatMediaBytes }, null, 2));
@@ -442,7 +442,7 @@
           if(settings.format.includes('html')) {directory.add('report.html',ArchiveFormat.reportHtml(report));await directory.flush();}
           stage('Папка сохранена');
         } else if (perChat) {
-          if(settings.format.includes('html')) await saveBlob(new Blob([ArchiveFormat.reportHtml(report)],{type:'text/html;charset=utf-8'}),'max-archive-summary.html');
+          if(settings.format.includes('html')) await saveBlob(new Blob([ArchiveFormat.reportHtml(report,{separate:true})],{type:'text/html;charset=utf-8'}),'max-archive-summary.html');
           if (selected.length > 1 || report.errors.length) await saveBlob(new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' }), 'max-archive-summary.json');
         } else {
           ArchiveFormat.addIndex(combinedZip,report.chats,settings.format);
@@ -450,8 +450,8 @@
           combinedZip.add('report.json', JSON.stringify(report, null, 2));
           await saveZip(combinedZip, `max-archive-${new Date().toISOString().slice(0, 10)}.zip`);
         }
-        const excluded = (settings.from || settings.to) && report.chats.reduce((n,chat)=>n+(chat.unknownDates || 0),0);
-        const dateNotice = excluded ? ` Пропущено сообщений без даты: ${excluded}. Чтобы сохранить их, очистите обе даты и повторите экспорт.` : '';
+        const unknown = report.chats.reduce((n,chat)=>n+(chat.unknownDates || 0),0);
+        const dateNotice = unknown ? ' ' + ArchiveFormat.dateNotice(unknown, settings) : '';
         note(`${directory?`Папка ${directory.name} сохранена. Откройте index.html.`:'ZIP сохранён.'} Чатов: ${report.chats.length}; ошибок: ${report.errors.length}; пропущенных файлов: ${report.skippedMedia.length}${ArchiveFormat.mediaSummary && report.skippedMedia.length?' ('+ArchiveFormat.mediaSummary(report.skippedMedia)+')':''}; ошибок JPG: ${report.conversionErrors?.length || 0}.${dateNotice}`);
         stage(stopped ? 'Экспорт остановлен' : 'Экспорт завершён');
       } else note(report.errors[0]?.error || 'Нет данных для архива.', true);
@@ -509,9 +509,9 @@
         zip.add(`${saved.path}/${file.localPath}`,bytes);
       }
       ArchiveFormat.add(zip,saved.path,chat,saved.settings.format);
-      ArchiveFormat.addIndex(zip,[{title:chat.title,path:saved.path,messages:chat.messages.length,complete:chat.complete}],saved.settings.format);
+      ArchiveFormat.addIndex(zip,[{title:chat.title,path:saved.path,hasContact:!!chat.contact?.phone,participants:chat.participants?.length || 0,reason:chat.reason,messages:chat.messages.length,complete:chat.complete}],saved.settings.format);
       const missing=chat.messages.flatMap(message=>message.attachments).filter(item=>!item.localPath && item.kind!=='file-or-link');
-      const recoveryReport={recovered:true,retryReport:saved.retryReport,checkpointAt:saved.updatedAt,extensionVersion:saved.extensionVersion,options:saved.settings,chats:[{chatId:chat.chatId || saved.id,sourceKey:chat.sourceKey,path:saved.path,sourceUrl:chat.sourceUrl,title:chat.title,messages:chat.messages.length,complete:chat.complete,reason:chat.reason,unknownDates:chat.unknownDates,history:chat.history,participants:chat.participants?.length || 0,participantsStatus:chat.participantsStatus || 'unavailable'}],skippedMedia:saved.retryReport?.skippedMedia || missing.map(item=>({chat:chat.title,chatId:chat.chatId || saved.id,path:saved.path,name:item.name,reason:'Файл отсутствует в сохранённой копии'})),missingFiles:missing.length,convertedImages:files.filter(file=>referenced.has(file.url) && file.imageConversion).map(file=>({localPath:file.localPath,originalLocalPath:file.originalLocalPath,sourceMimeType:file.sourceMimeType,imageConversion:file.imageConversion})),conversionErrors:files.filter(file=>referenced.has(file.url) && file.imageConversionError).map(file=>({localPath:file.localPath,reason:file.imageConversionError,originalPreserved:true}))};
+      const recoveryReport={recovered:true,retryReport:saved.retryReport,checkpointAt:saved.updatedAt,extensionVersion:saved.extensionVersion,options:saved.settings,chats:[{chatId:chat.chatId || saved.id,sourceKey:chat.sourceKey,path:saved.path,sourceUrl:chat.sourceUrl,title:chat.title,messages:chat.messages.length,complete:chat.complete,reason:chat.reason,unknownDates:chat.unknownDates,hasContact:!!chat.contact?.phone,history:chat.history,participants:chat.participants?.length || 0,participantsStatus:chat.participantsStatus || 'unavailable'}],skippedMedia:saved.retryReport?.skippedMedia || missing.map(item=>({chat:chat.title,chatId:chat.chatId || saved.id,path:saved.path,name:item.name,reason:'Файл отсутствует в сохранённой копии'})),missingFiles:missing.length,convertedImages:files.filter(file=>referenced.has(file.url) && file.imageConversion).map(file=>({localPath:file.localPath,originalLocalPath:file.originalLocalPath,sourceMimeType:file.sourceMimeType,imageConversion:file.imageConversion})),conversionErrors:files.filter(file=>referenced.has(file.url) && file.imageConversionError).map(file=>({localPath:file.localPath,reason:file.imageConversionError,originalPreserved:true}))};
       zip.add('report.json',JSON.stringify(recoveryReport,null,2));
       if(saved.settings.format.includes('html') && ArchiveFormat.reportHtml) zip.add('report.html',ArchiveFormat.reportHtml(recoveryReport));
       show('Скачивание восстановленного ZIP…');

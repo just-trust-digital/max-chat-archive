@@ -111,7 +111,8 @@ test('HTML never accepts executable or traversing attachment paths', () => {
   let html;
   const attachments = ['javascript:alert(1)', '../private.jpg', 'media/../private.jpg'].map(localPath => ({ kind: 'photo', localPath, name: '<script>bad</script>' }));
   ArchiveFormat.add({ add(_name, value) { html = value; } }, 'chat', { title: 'Чат', messages: [{ time: '', text: '', attachments, reactions: [] }] }, 'html');
-  assert.doesNotMatch(html, /src="|href="|<script>/);
+  assert.deepEqual(html.match(/href="[^"]*"/g), ['href="../index.html"']);
+  assert.doesNotMatch(html, /src="|<script>/);
 });
 
 

@@ -16,3 +16,18 @@ test('legacy skipped media reasons separate size from address and network failur
  for(const label of ['Размер файла: 1','Адрес запрещён: 1','Ошибка сети или другая причина: 1','Лимит архива: 1','Нет доступного адреса файла: 1'])assert.ok(summary.includes(label));
  assert.equal(format.mediaIssue({reason:'Файл больше 1 МБ',code:'archive_limit'}).code,'archive_limit');
 });
+
+test('local report links use the actual archive layout, including extracted ZIP folders', () => {
+ const chat={path:'001-Plan #1',archiveFile:'max-archive-001-Plan #1.zip',participants:2,hasContact:true,complete:true};
+ const report={chats:[chat],options:{split:'by-chat'}};
+ const local=format.reportHtml(report);
+ assert.ok(local.includes('href="001-Plan%20%231/messages.html"'));
+ assert.ok(local.includes('href="001-Plan%20%231/messages.html#participants"'));
+ assert.ok(local.includes('href="001-Plan%20%231/messages.html#contact"'));
+ const split=format.reportHtml(report,{separate:true});
+ assert.ok(split.includes('href="max-archive-001-Plan%20%231/001-Plan%20%231/messages.html"'));
+ assert.ok(split.includes('href="max-archive-001-Plan%20%231.zip"'));
+ for(const path of ['../foo','//example.org','https://example.org','a\\b','..']) {
+  assert.doesNotMatch(format.reportHtml({chats:[{path}]}),/href="[^"]*messages.html/);
+ }
+});
