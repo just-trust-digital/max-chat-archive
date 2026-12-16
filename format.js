@@ -14,7 +14,7 @@ const ArchiveFormat = (() => {
     if (item.date && /^\d{4}-\d{2}-\d{2}$/.test(item.date)) return item.date;
     for (const value of [item.time, item.dateLabel]) {
       const label = String(value || '').trim().toLowerCase();
-      const standard = label.match(/\b\d{4}-\d{2}-\d{2}\b/);
+      const standard = label.match(/\b\d{4}-\d{2}-\d{2}(?=\b|t\d{2}:\d{2})/);
       if (standard) return standard[0];
       const dotted = label.match(/\b(\d{1,2})\.(\d{1,2})\.(\d{4})\b/);
       if (dotted) return `${dotted[3]}-${dotted[2].padStart(2, '0')}-${dotted[1].padStart(2, '0')}`;

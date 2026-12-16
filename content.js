@@ -184,28 +184,30 @@
     return { dateLabel, time, author, forwardedFrom, replyTo, direction: row.classList.contains('messageWrapper--isOut') ? 'out' : 'in', text: body, reactions, attachments };
   }
   function snapshot() {
-    const rows = [...document.querySelectorAll(MESSAGE_ROWS)];
+    // Read separators in DOM order even when MAX puts them outside the row's .item.
+    const nodes = document.querySelectorAll(`${MESSAGE_ROWS}, .openedChat .capsuleSeparator, .openedChat .dateSeparator`);
+    const rows = [];
     let dateLabel = '', lastAuthor = '', lastDirection = '';
-    return rows.map(row => {
-      // MAX renders day capsules as siblings of the outer .item, rather
-      // than siblings of .messageWrapper inside its role=listitem block.
-      let outer = row.closest('.item');
-      while (outer) {
-        const capsule = outer.querySelector?.('.capsuleSeparator .capsule');
-        const label = capsule?.textContent?.trim() || '';
-        if (/^(?:today$|yesterday$|сегодня$|вчера$|\d{1,4}[\s.-]|[a-z]+\s+\d{1,2},?\s+\d{4}$)/i.test(label)) { dateLabel = label; break; }
-        outer = outer.previousElementSibling;
+    for (const row of nodes) {
+      if (row.classList.contains('capsuleSeparator') || row.classList.contains('dateSeparator')) {
+        if (row.closest('.messageWrapper, .stickyDateOverlay')) continue;
+        const label = (row.querySelector?.('.capsule, .date') || row).textContent.trim();
+        if (ArchiveFormat.dateOf({dateLabel: label})) dateLabel = label;
+        continue;
       }
-      const item = row.closest('[role="listitem"]');
-      const candidate = item?.querySelector?.('.dateSeparator .date, .dateSeparator') || item?.previousElementSibling?.querySelector?.('.dateSeparator .date, .dateSeparator') || row.previousElementSibling?.querySelector?.('.dateSeparator .date, .dateSeparator');
-      if (candidate) dateLabel = candidate.textContent?.trim() || dateLabel;
-      const value=extract(row,dateLabel);
+      const value = extract(row, dateLabel);
+      const exact = ArchiveFormat.dateOf({time: value.time});
+      if (exact) {
+        if (ArchiveFormat.dateOf({dateLabel}) !== exact) dateLabel = exact;
+        value.dateLabel = dateLabel;
+      }
       if(row.classList.contains('messageWrapper--control') || value.direction!==lastDirection || row.classList.contains('messageWrapper--first')) lastAuthor='';
       if(value.author) lastAuthor=value.author;
       else if(value.direction==='in') value.author=lastAuthor;
       lastDirection=value.direction;
-      return value;
-    });
+      rows.push(value);
+    }
+    return rows;
   }
   function signature(item) {
     return JSON.stringify([item.time, item.direction, item.text?.replace(/\s+/g, ' ').trim(), item.attachments.map(a => [a.kind, a.source?.startsWith('download-button') ? 'download-button' : a.name])]);

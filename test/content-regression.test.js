@@ -7,7 +7,7 @@ const path = require('node:path');
 function loadContent(document, { instantWait = false, capture = null, runtime = null, pageTimer = setTimeout } = {}) {
   const source = fs.readFileSync(path.join(__dirname, '..', 'content.js'), 'utf8');
   const instrumented = (instantWait ? source.replace(/const wait = ms =>[^\n]+/, 'const wait = () => Promise.resolve();') : source)
-    .replace(/\}\)\(\);\s*$/, 'if (captureOverride) captureButton = captureOverride; globalThis.contentUnderTest = { discover, extract, snapshot, attachmentsOf, exportOpen, openChat, activeChatGuard, mergeOlder, openedTitle, capturePhoto, collectParticipants, collectContact };})();');
+    .replace(/\}\)\(\);\s*$/, 'if (captureOverride) captureButton = captureOverride; globalThis.contentUnderTest = { ArchiveFormat, discover, extract, snapshot, attachmentsOf, exportOpen, openChat, activeChatGuard, mergeOlder, openedTitle, capturePhoto, collectParticipants, collectContact };})();');
   assert.notEqual(instrumented, source, 'content test seam should load');
   const context = {
     document,
@@ -22,7 +22,7 @@ function loadContent(document, { instantWait = false, capture = null, runtime = 
     getComputedStyle: element => ({ overflowY: element.overflowY || 'visible' }),
     chrome: { runtime: runtime || { onConnect: { addListener() {} } } }
   };
-  vm.runInNewContext(instrumented, context);
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'format.js'), 'utf8') + '\n' + instrumented, context);
   return context.contentUnderTest;
 }
 
@@ -69,7 +69,7 @@ test('media inventory is refreshed after MAX hydrates a video placeholder', asyn
   assert.equal(result.messages[0].attachments[0].downloadable,true);
 });
 
-function messageRow({ author = 'Екатерина Волкова', text = 'Добрый вечер', time = '17:58', previousElementSibling = null, ownDate = null } = {}) {
+function messageRow({ author = 'Екатерина Волкова', text = 'Добрый вечер', time = '17:58' } = {}) {
   const header = { textContent: author, innerText: author };
   const textElement = { textContent: text, innerText: text };
   const meta = { textContent: time, innerText: time };
@@ -97,29 +97,45 @@ function messageRow({ author = 'Екатерина Волкова', text = 'До
       return null;
     },
     querySelectorAll() { return []; },
-    closest() { return { previousElementSibling, querySelector: () => ownDate ? { textContent: ownDate } : null }; }
+    closest() { return null; }
   };
   return row;
 }
 
-test('date separator applies to following messages in the same day', () => {
-  const first = messageRow({ ownDate: '18 октября 2026' });
-  const second = messageRow({ text: 'Второе сообщение', previousElementSibling: { querySelector: () => null } });
-  const content = loadContent({ querySelectorAll: () => [first, second] });
-  const rows = content.snapshot();
-  assert.equal(rows[0].dateLabel, '18 октября 2026');
-  assert.equal(rows[1].dateLabel, '18 октября 2026');
+function separator(textContent, kind = 'capsuleSeparator') {
+  return { textContent, classList: { contains: name => name === kind }, closest: () => null };
+}
+
+test('1120 group messages keep their day across containers and unread markers', () => {
+  const nodes = [], rows = [];
+  for (let day = 1; day <= 14; day++) {
+    nodes.push(separator(day === 1 ? 'October 1, 2026' : day + ' октября 2026 г.', day === 2 ? 'dateSeparator' : 'capsuleSeparator'));
+    nodes.push(separator('New messages'));
+    for (let i = 0; i < 80; i++) {
+      const row = messageRow({text: String(rows.length)});
+      rows.push(row);
+      nodes.push(row);
+    }
+  }
+  const api = loadContent({querySelectorAll: selector => selector.includes('capsuleSeparator') ? nodes : rows});
+  const result = api.ArchiveFormat.filter(api.snapshot(), {});
+  assert.equal(result.length, 1120);
+  const files = new Map();
+  api.ArchiveFormat.add({add: (path, data) => files.set(path, data)}, 'group', {title:'Группа', messages:result}, 'html-json');
+  const html = files.get('group/messages.html');
+  assert.equal(JSON.parse(files.get('group/messages.json')).messages.length, 1120);
+  assert.equal(html.match(/<h2 class="day-separator">/g)?.length, 14);
+  assert.ok(!html.includes('Дата неизвестна'));
+  assert.equal(result.filter(item => !item.dateLabel || !item.date).length, 0);
+  result.forEach((item, i) => assert.equal(item.date, '2026-10-' + String(1 + Math.floor(i / 80)).padStart(2, '0')));
 });
 
-test('MAX capsule dates are found in preceding outer items, skipping New messages', () => {
-  const separator = { previousElementSibling: null, querySelector: () => ({ textContent: 'October 18, 2026' }) };
-  const previousMessage = { previousElementSibling: separator, querySelector: () => null };
-  const unread = { previousElementSibling: previousMessage, querySelector: () => ({ textContent: 'New messages' }) };
-  const container = { previousElementSibling: unread, querySelector: () => null };
-  const row = messageRow();
-  row.closest = selector => selector === '.item' ? container : null;
-  const result = loadContent({ querySelectorAll: () => [row] }).snapshot();
-  assert.equal(result[0].dateLabel, 'October 18, 2026');
+test('ISO datetime preserves its calendar day without guessing dates of earlier messages', () => {
+  const api = loadContent({querySelectorAll: () => [messageRow(), messageRow({time:'2026-10-18T00:01:00+03:00'})]});
+  const result = api.ArchiveFormat.filter(api.snapshot(), {});
+  assert.equal(result[0].date, null);
+  assert.equal(result[1].date, '2026-10-18');
+  assert.equal(result[1].time, '00:01');
 });
 
 test('discovery returns to the chat list when compact MAX has unmounted its rows', async () => {
@@ -514,7 +530,7 @@ test('switching chats waits for the new conversation instead of accepting old me
   const source = fs.readFileSync(path.join(__dirname, '..', 'content.js'), 'utf8');
   const instrumented = source.replace(/\}\)\(\);\s*$/, 'globalThis.openChatUnderTest = openChat;})();');
   const context = { document, location, setTimeout, getComputedStyle: () => ({ overflowY: 'visible' }), chrome: { runtime: { onConnect: { addListener() {} } } } };
-  vm.runInNewContext(instrumented, context);
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'format.js'), 'utf8') + '\n' + instrumented, context);
   const started = Date.now();
   const guard = await context.openChatUnderTest({ key: '/c/second', title: 'Второй чат' });
   assert.equal(cellClicked, true);
