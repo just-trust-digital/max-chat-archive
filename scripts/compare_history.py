@@ -1,0 +1,149 @@
+"""Loopback-only comparison against content.js in a fresh headless browser."""
+import asyncio
+import bisect
+import json
+import statistics
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+from playwright.async_api import async_playwright
+from websockets.asyncio.client import connect
+from websockets.asyncio.server import serve
+from ws_history import History, decode, frame
+
+ROOT = Path(__file__).resolve().parents[1]
+CHAT, BASE, SIZE, COUNT = -76543210987654321, 1795996800000, 100, 3000
+DELAY = .025
+
+
+def record(i):
+    return dict(id=9007199254740993 + i, chatId=CHAT, time=BASE + i * 60000,
+                sender=1 + i % 2, text=f"Запись {i}", attaches=[])
+
+
+def fields(row):
+    stamp = datetime.fromtimestamp(row["time"] / 1000, timezone.utc)
+    return [row["text"], stamp.isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+            str(row["sender"])]
+
+
+async def compare():
+    rows = [record(i) for i in range(100001)]
+    times = [r["time"] for r in rows]
+    expected = [fields(row) for row in rows[1:COUNT+1]]
+    end = times[COUNT]
+
+    async def server(ws):
+        async for message in ws:
+            seq, req = decode(message, 0)
+            assert req["chatId"] == CHAT and req["forward"] == 0
+            stop = bisect.bisect_right(times, req["from"])
+            batch = rows[max(0, stop-req["backward"]):stop]
+            await asyncio.sleep(DELAY)
+            await ws.send(frame(1, seq, dict(chatId=CHAT, messages=batch)))
+
+    async with serve(server, "127.0.0.1", 0, origins=[None]) as host, async_playwright() as pw:
+        url = f"ws://127.0.0.1:{host.sockets[0].getsockname()[1]}"
+        browser = await pw.chromium.launch(chromium_sandbox=True)
+        source = (ROOT / "content.js").read_text(encoding="utf-8")
+        # Expose the unchanged collection entry point only in the blank fixture.
+        source = source.split("  chrome.runtime.onConnect.addListener(")[0]
+        source += "  window.readDom = exportOpen; })();"
+
+        async def run(reader, mode, count):
+            page = await browser.new_page(timezone_id="UTC")
+            try:
+                await page.set_content('<main class="openedChat" style="overflow:auto;height:400px"></main>')
+                await page.add_script_tag(path=str(ROOT / "format.js"))
+                await page.add_script_tag(content=source)
+                await page.add_script_tag(path=str(ROOT / "scripts/ws-history.js"))
+                await page.expose_function("requestPage", reader.request)
+                scope = dict(chatId=str(CHAT), start=times[1], end=times[count], size=reader.size)
+                if mode == "ws":
+                    return await page.evaluate("""async scope => {
+                        const result = await readSocketHistory(requestPage, scope);
+                        const items = result.messages.map((row,i) => {
+                            if (row.id !== String(9007199254740994n + BigInt(i)))
+                                throw Error('ID mismatch');
+                            return [row.text,new Date(row.time).toISOString(),String(row.sender)];
+                        });
+                        return {items, reason:result.reason, gaps:0};
+                    }""", scope)
+                cursor = end
+
+                async def older():
+                    nonlocal cursor
+                    batch = (await reader.request(49, dict(chatId=str(CHAT), backward=SIZE,
+                        forward=0, **{"from":cursor}, backwardTime=0, forwardTime=0,
+                        getChat=False, getMessages=True, interactive=False)))["messages"]
+                    cursor = batch[0]["time"]
+                    return [fields(r) for r in batch if r["time"] >= times[1]]
+
+                await page.expose_function("older", older)
+                return await page.evaluate("""async limit => {
+                    window.chrome ??= {};
+                    window.chrome.runtime ??= {};
+                    const pane = document.querySelector('main');
+                    let busy = false, first = Infinity, failure;
+                    async function prepend() {
+                        if (busy || first === 1) return;
+                        busy = true;
+                        try {
+                            const batch = await older();
+                            const fragment = document.createDocumentFragment();
+                            for (const [text, stamp, author] of batch) {
+                                const id = Number(text.split(' ')[1]);
+                                if (id >= first) continue;
+                                const row = document.createElement('div');
+                                row.className = 'messageWrapper';
+                                row.innerHTML = '<div class="bubbleContent"><span class="header"><b class="name"></b></span><span class="text"></span><time></time></div>';
+                                row.querySelector('.name').textContent = author;
+                                row.querySelector('.text').textContent = text;
+                                row.querySelector('time').dateTime = stamp;
+                                row.querySelector('time').textContent = stamp.slice(11,16);
+                                fragment.append(row);
+                            }
+                            first = Number(batch[0][0].split(' ')[1]);
+                            pane.prepend(fragment);
+                        } catch(e) { failure = e; }
+                        finally { busy = false; }
+                    }
+                    await prepend();
+                    if (failure) throw failure;
+                    pane.onscroll = e => { if (!e.isTrusted && !pane.scrollTop) prepend(); };
+                    const result = await readDom({limit}, () => {});
+                    if (failure) throw failure;
+                    return {items:result.messages.map(m=>[m.text,m.time,m.author]),
+                            reason:result.reason, gaps:result.gaps};
+                }""", COUNT+1)
+            finally:
+                await page.close()
+
+        stats = {"dom": [], "ws": []}
+        for i in range(3):
+            for mode in (("ws", "dom") if i % 2 else ("dom", "ws")):
+                async with connect(url, proxy=None) as socket:
+                    reader = History(socket, CHAT, SIZE)
+                    start = time.perf_counter()
+                    result = await asyncio.wait_for(run(reader, mode, COUNT), 55)
+                    actual, reason = result["items"], result["reason"]
+                    assert result["gaps"] == 0
+                    assert reason == ("top" if mode == "dom" else "crossed_start")
+                    elapsed = round(time.perf_counter()-start, 3)
+                    print(mode, elapsed, len(actual), reader.pages, reason, flush=True)
+                    assert actual == expected, (actual[:1], actual[-1:])
+                    stats[mode].append(elapsed)
+        print(json.dumps({k: statistics.median(v) for k,v in stats.items()}), flush=True)
+        async with connect(url, proxy=None) as socket:
+            start = time.perf_counter()
+            reader = History(socket, CHAT, 1000)
+            result = await asyncio.wait_for(run(reader, "ws", 100000), 75)
+            elapsed = round(time.perf_counter()-start, 3)
+            assert result["items"] == list(map(fields, rows[1:])) and result["reason"] == "crossed_start"
+            print("ws-scale", elapsed, len(result["items"]), reader.pages)
+        await browser.close()
+
+
+if __name__ == "__main__":
+    asyncio.run(compare())
