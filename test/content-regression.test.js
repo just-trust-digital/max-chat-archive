@@ -10,7 +10,7 @@ function loadContent(document, { instantWait = false, capture = null, runtime = 
     .replace(/\}\)\(\);\s*$/, 'if (captureOverride) captureButton = captureOverride; globalThis.contentUnderTest = { ArchiveFormat, discover, extract, snapshot, attachmentsOf, exportOpen, openChat, activeChatGuard, mergeOlder, openedTitle, capturePhoto, collectParticipants, collectContact };})();');
   assert.notEqual(instrumented, source, 'content test seam should load');
   const context = {
-    document,
+    document, MutationObserver: document.MutationObserver,
     window: capture ? {} : undefined,
     captureOverride: capture,
     location: { href: 'https://web.max.ru/' },
@@ -105,6 +105,49 @@ function messageRow({ author = 'Екатерина Волкова', text = 'До
 function separator(textContent, kind = 'capsuleSeparator') {
   return { textContent, classList: { contains: name => name === kind }, closest: () => null };
 }
+
+test('history cache reads a changed row again and reapplies separators', async () => {
+  const scroller = { overflowY:'auto', scrollHeight:500, clientHeight:100, parentElement:null };
+  const rows = Array.from({length:5}, (_,i)=>Object.assign(messageRow({text:String(i)}), {parentElement:scroller}));
+  const root = {querySelector: () => rows[0]};
+  let reads=0, closed=false, pass=0;
+  for (const row of rows) {
+    const query=row.querySelector;
+    row.querySelector=s=>{ if(s==='.message') reads++; return query(s); };
+    row.nodeType=1;
+    row.closest=()=>row;
+  }
+  const nodes=[separator('12 октября 2026 г.'), ...rows];
+  class Observer {
+    observe() {}
+    disconnect() { closed=true; }
+    takeRecords() {
+      if (++pass!==2) return [];
+      nodes.unshift(separator('11 октября 2026 г.'),messageRow({text:'older'}));
+      return [{target:rows[1], removedNodes:[]}];
+    }
+  }
+  const api=loadContent({MutationObserver:Observer,title:'MAX',querySelector:s=>s==='.openedChat'?root:null,querySelectorAll:()=>nodes},{instantWait:true});
+  const chat=await api.exportOpen({limit:6,media:false},()=>{});
+  assert.equal(reads,6);
+  assert.equal(chat.messages.length,6);
+  assert.equal(chat.messages[0].dateLabel,'11 октября 2026 г.');
+  assert.equal(chat.messages[1].dateLabel,'12 октября 2026 г.');
+  assert.equal(closed,true);
+});
+
+test('history alignment keeps the strongest overlap and skips the collected tail', () => {
+  const {mergeOlder}=loadContent({});
+  const make=text=>({text,attachments:[]});
+  const current=['a','a','a','b','c','d'].map(make);
+  const older=['x','a','a','a','b','edited','d'].map(make);
+  current.push(make('tail'),{get text(){throw Error('unrelated history read');}});
+  const result=mergeOlder(current,older);
+  assert.equal(result.gap,false);
+  assert.equal(result.items.length,9);
+  assert.equal(result.items[1],current[0]);
+  assert.equal(mergeOlder(current,['x','y','z'].map(make)).gap,true);
+});
 
 test('1120 group messages keep their day across containers and unread markers', () => {
   const nodes = [], rows = [];

@@ -183,7 +183,32 @@
     const replyTo = reply ? {author:reply.querySelector('.author .name')?.textContent?.trim() || '',text:reply.querySelector(':scope > .text')?.textContent?.trim() || ''} : undefined;
     return { dateLabel, time, author, forwardedFrom, replyTo, direction: row.classList.contains('messageWrapper--isOut') ? 'out' : 'in', text: body, reactions, attachments };
   }
-  function snapshot() {
+  function historyReader(root) {
+    if (typeof MutationObserver === 'undefined') return { read: snapshot, close() {} };
+    const cache = new WeakMap();
+    const invalidate = records => {
+      for (const record of records) {
+        const node = record.target;
+        const row = (node.parentElement && node.nodeType !== 1 ? node.parentElement : node).closest?.('.messageWrapper');
+        if (row) cache.delete(row);
+        // Detached rows can be recycled with different contents.
+        for (const removed of record.removedNodes) {
+          cache.delete(removed);
+          for (const child of removed.querySelectorAll?.('.messageWrapper') || []) cache.delete(child);
+        }
+      }
+    };
+    const observer = new MutationObserver(invalidate);
+    observer.observe(root, { subtree:true, attributes:true, characterData:true, childList:true });
+    return {
+      read() {
+        invalidate(observer.takeRecords());
+        return snapshot(root === document.querySelector('.openedChat') ? cache : null);
+      },
+      close() { observer.disconnect(); }
+    };
+  }
+  function snapshot(cache) {
     // Read separators in DOM order even when MAX puts them outside the row's .item.
     const nodes = document.querySelectorAll(`${MESSAGE_ROWS}, .openedChat .capsuleSeparator, .openedChat .dateSeparator`);
     const rows = [];
@@ -195,7 +220,13 @@
         if (ArchiveFormat.dateOf({dateLabel: label})) dateLabel = label;
         continue;
       }
-      const value = extract(row, dateLabel);
+      let raw = cache?.get(row);
+      if (!raw) {
+        raw = extract(row, dateLabel);
+        cache?.set(row, raw);
+      }
+      // Separator and author context can change when a page is prepended.
+      const value = cache ? { ...raw, dateLabel } : raw;
       const exact = ArchiveFormat.dateOf({time: value.time});
       if (exact) {
         if (ArchiveFormat.dateOf({dateLabel}) !== exact) dateLabel = exact;
@@ -352,14 +383,28 @@
   function mergeOlder(current, older) {
     if (!current.length) return { items: older, gap: false };
     if (!older.length) return { items: current, gap: false };
-    const a = older.map(signature), b = current.map(signature);
+    const a = older.map(signature), b = current.slice(0, older.length).map(signature);
+    // Each equal pair contributes to exactly one candidate alignment.
+    const positions = new Map();
+    for (let j = 0; j < b.length; j++) {
+      if (!positions.has(b[j])) positions.set(b[j], []);
+      positions.get(b[j]).push(j);
+    }
+    const counts = new Uint32Array(a.length);
+    for (let i = 0; i < a.length; i++) {
+      const indices = positions.get(a[i]);
+      if (!indices) continue;
+      for (const j of indices) {
+        if (j > i) break;
+        counts[i - j]++;
+      }
+    }
     let best = null;
     for (let offset = 0; offset > -older.length; offset--) {
       const first = -offset;
       const overlap = Math.min(older.length - first, current.length);
       if (overlap < Math.min(3, older.length, current.length)) continue;
-      let matches = 0;
-      for (let index = 0; index < overlap; index++) if (a[first + index] === b[index]) matches++;
+      const matches = counts[first];
       if (matches / overlap < 0.7 || matches < Math.min(3, overlap)) continue;
       if (!best || matches > best.matches || matches === best.matches && overlap > best.overlap) best = { offset, overlap, matches };
     }
@@ -465,7 +510,13 @@
     }
     if (scroller) { scroller.scrollTop = scroller.scrollHeight; await wait(500); }
     assertActive();
-    let messages = snapshot();
+    const reader = historyReader(root);
+    try {
+      return await collectHistory(reader, scroller, title, initialVisibilityWait, options, progress, assertActive, checkpoint);
+    } finally { reader.close(); }
+  }
+  async function collectHistory(reader, scroller, title, initialVisibilityWait, options, progress, assertActive, checkpoint) {
+    let messages = reader.read();
     const initialCount = messages.length;
     const history = { initialMessages: initialCount, scrollAttempts: 0, paneReplacements: 0, restarts: 0, visibilityWaitMs: initialVisibilityWait, pacing: chrome.runtime.sendMessage ? 'extension-worker' : 'page-timer', lastSteps: [] };
     let gaps = 0, stable = 0, reason = 'top', reachedTop = false;
@@ -511,7 +562,7 @@
       const moved = Math.abs(scroller.scrollTop - previousTop) >= 2;
       if (moved) movedTowardHistory = true;
       const before = messages.length;
-      const current = snapshot();
+      const current = reader.read();
       const loading = historyLoading();
       const merged = mergeOlder(messages, current);
       messages = merged.items;
