@@ -51,7 +51,7 @@ async def compare():
         source = source.split("  chrome.runtime.onConnect.addListener(")[0]
         source += "  window.readDom = exportOpen; })();"
 
-        async def run(reader, mode, count):
+        async def run(reader, mode, count, save=False):
             page = await browser.new_page(timezone_id="UTC")
             try:
                 await page.set_content('<main class="openedChat" style="overflow:auto;height:400px"></main>')
@@ -60,6 +60,20 @@ async def compare():
                 await page.add_script_tag(path=str(ROOT / "scripts/ws-history.js"))
                 await page.expose_function("requestPage", reader.request)
                 scope = dict(chatId=str(CHAT), start=times[1], end=times[count], size=reader.size)
+                if save:
+                    async with page.expect_download() as download:
+                        await page.evaluate("""async scope => {
+                            saveSocketHistory(await readSocketHistory(requestPage, scope));
+                        }""", scope)
+                    target = ROOT / "output" / "ws-experiment" / "synthetic-history.json"
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    await (await download.value).save_as(target)
+                    saved = json.loads(target.read_text(encoding="utf-8"))
+                    assert saved["reason"] == "crossed_start"
+                    assert saved["messages"] == [
+                        dict(r, id=str(r["id"]), chatId=str(CHAT)) for r in rows[1:count+1]]
+                    print("JSON OK", target, flush=True)
+                    return
                 if mode == "ws":
                     return await page.evaluate("""async scope => {
                         const result = await readSocketHistory(requestPage, scope);
@@ -120,6 +134,8 @@ async def compare():
             finally:
                 await page.close()
 
+        async with connect(url, proxy=None) as socket:
+            await run(History(socket, CHAT, SIZE), "ws", COUNT, save=True)
         stats = {"dom": [], "ws": []}
         for i in range(3):
             for mode in (("ws", "dom") if i % 2 else ("dom", "ws")):

@@ -39,4 +39,15 @@ async function readSocketHistory(request, {chatId, start, end, size = 100, maxPa
   return {messages, pages, reason};
 }
 
+// Call only on an explicit export action. Keep the stop reason in the file
+// even when the server stopped returning older records.
+function saveSocketHistory(result) {
+  const blob = new Blob([JSON.stringify(result)], {type:'application/json'});
+  const link = document.createElement('a');
+  link.download = 'history.json';
+  link.href = URL.createObjectURL(blob);
+  try { link.click(); }
+  finally { setTimeout(() => URL.revokeObjectURL(link.href), 30000); }
+}
+
 if (typeof module !== 'undefined') module.exports = readSocketHistory;
