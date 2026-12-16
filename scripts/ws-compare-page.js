@@ -133,6 +133,13 @@ async function compareOpenChat(scope, collectDom, title) {
     const result = await readSocketHistory(request, {chatId:scope.chatId,start:0,end:Date.now(),size:100,maxPages:50});
     report.ws = {ms:Math.round(performance.now()-start), count:result.messages.length,
       pages:result.pages, reason:result.reason};
+    if (result.reason === 'stalled' && result.messages[0]?.time > 0) {
+      const first = result.messages[0].time;
+      const probe = await request(49,{chatId:scope.chatId,from:first-1,backward:10,forward:0,
+        backwardTime:0,forwardTime:0,getChat:false,getMessages:true,interactive:false});
+      report.ws.earlier = Array.isArray(probe.messages) ? probe.messages.length : null;
+      report.ws.firstTies = result.messages.filter(m=>m.time===first).length;
+    }
     guard();
     report.stage = 'dom';
     const tick = performance.now();
@@ -154,6 +161,46 @@ async function compareOpenChat(scope, collectDom, title) {
       report.domText++;
       if (index.get(key)) { index.set(key,index.get(key)-1); report.matchedText++; }
     }
+    // Compare positions and multiplicity separately. Never include a message,
+    // identifier, name or fingerprint in the download.
+    const alnum = t => norm(t).normalize('NFC').replace(/[^\p{L}\p{N}]/gu,'');
+    const counts = {};
+    const add = name => counts[name] = (counts[name]||0)+1;
+    const two = n => String(n).padStart(2,'0');
+    const minutes = new Map(), days = new Map();
+    for (const [i,row] of result.messages.entries()) {
+      const d = new Date(row.time);
+      const day = [d.getFullYear(),two(d.getMonth()+1),two(d.getDate())].join('-');
+      const time = two(d.getHours())+':'+two(d.getMinutes());
+      const key = day+' '+time;
+      minutes.set(key,(minutes.get(key)||0)+1);
+      days.set(day,(days.get(day)||0)+1);
+      const other = dom.messages[i];
+      if (!other) continue;
+      const date = ArchiveFormat.dateOf(other);
+      const clock = other.time?.match(/\d\d:\d\d/)?.[0];
+      if (!date) add('unknownDay');
+      if (!clock) add('unknownTime');
+      if (day === date && time === clock) add('samePositionMinute');
+      const a = norm(row.text), b = norm(other.text);
+      if (a === b) add(a ? 'equal' : 'bothBlank');
+      else if (!a) add('onlyDomText');
+      else if (!b) add('onlyWsText');
+      else if (alnum(a) === alnum(b)) add('sameLettersAndDigits');
+      else if (alnum(a).includes(alnum(b))) add('longerWs');
+      else if (alnum(b).includes(alnum(a))) add('longerDom');
+      else add('different');
+      if (row.attaches?.length) add('wsAttached');
+      if (other.attachments?.length) add('domAttached');
+      if (row.type === 'CONTROL') add('control');
+    }
+    for (const row of dom.messages) {
+      const day = ArchiveFormat.dateOf(row);
+      const key = day+' '+row.time?.match(/\d\d:\d\d/)?.[0];
+      if (minutes.get(key)) { minutes.set(key,minutes.get(key)-1); add('minuteOverlap'); }
+      if (days.get(day)) { days.set(day,days.get(day)-1); add('dayOverlap'); }
+    }
+    report.comparison = counts;
     report.stage = 'done';
   } catch (e) {
     report.error = ['changed','timeout','response','scope','Invalid history response',
