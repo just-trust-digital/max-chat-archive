@@ -547,7 +547,8 @@
                 if (!ArchiveFormat.dateOf(item) || !ArchiveFormat.inPeriod(item,options) ||
                     !Array.isArray(item.attachments) || typeof item.text!=='string') throw Error('shape');
                 for (const a of item.attachments) {
-                  if (a.inlineData || a.localPath || a.posterPath || !/^https?:\/\//i.test(a.url)) throw Error('media');
+                  const missing=a.source==='socket-unavailable' && a.url===null && a.downloadable===false;
+                  if (a.inlineData || a.localPath || a.posterPath || a.posterUrl || !missing && !/^https?:\/\//i.test(a.url)) throw Error('media');
                 }
                 messages.push(item);
               }
@@ -560,7 +561,7 @@
                 group.participantsStatus=['complete','partial'].includes(data.group.participantsStatus)?data.group.participantsStatus:'unavailable';
               }
               resolve({...group,title,messages,complete:reason==='top',reason,gaps:0,
-                history:{method:'websocket',pages:data.pages,scrollAttempts:0,elapsedMs:Date.now()-began}});
+                history:{method:'websocket',warnings:data.warnings,pages:data.pages,scrollAttempts:0,elapsedMs:Date.now()-began}});
             } else reject(Error(data.reason || 'unavailable'));
           } catch(e) { reject(e); }
         };

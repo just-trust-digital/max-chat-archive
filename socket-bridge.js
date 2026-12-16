@@ -101,17 +101,28 @@
     const result=await readSocketHistory(request,{chatId,start:options.start,end:options.end,
       limit:options.limit,verifyStart:true,onPage:count=>port.postMessage({type:'progress',count})});
     if (!['top','crossed_start','message_limit'].includes(result.reason) || !result.messages.length) throw Error('boundary');
+    const warnings={};
+    const optional=async (op,payload)=>{
+      try { return await request(op,payload); }
+      catch(error) {
+        guard();
+        if(op!==32 && op!==180) throw error;
+        const field=op===32?'contacts':'reactions';
+        warnings[field]=(warnings[field] || 0)+1;
+        return {};
+      }
+    };
     for (let i=0;i<result.messages.length;i+=250) {
       const batch=result.messages.slice(i,i+250);
       if (options.reactions) {
         const missing=batch.filter(row=>!row.reactionInfo);
         for(let j=0;j<missing.length;j+=100) {
           const rows=missing.slice(j,j+100);
-          const data=await request(180,{chatId,messageIds:rows.map(row=>row.id)});
+          const data=await optional(180,{chatId,messageIds:rows.map(row=>row.id)});
           for(const row of rows) row.reactionInfo=data.messagesReactions?.[String(row.id)];
         }
       }
-      const items=await socketMessages(batch,request,chatId,state.self,options,guard,names);
+      const items=await socketMessages(batch,optional,chatId,state.self,options,guard,names);
       guard();
       port.postMessage({type:'batch',items});
     }
@@ -121,7 +132,7 @@
       catch {group={participants:[],participantsStatus:'unavailable'};}
       guard();
     }
-    port.postMessage({type:'done',group,reason:result.reason,pages:result.pages,count:result.messages.length});
+    port.postMessage({type:'done',group,warnings,reason:result.reason,pages:result.pages,count:result.messages.length});
   }
   window.addEventListener('message',async event=>{
     if (event.source!==window || event.origin!==location.origin || event.data?.type!==marker ||

@@ -69,5 +69,17 @@ test('media lookups are scoped and the archive excludes video tokens and disable
   assert.equal(items[0].attachments[0].url,'https://iv.okcdn.ru/720');
   assert.equal(items[0].attachments[1].name,'document.pdf');
   assert.ok(!JSON.stringify(items).includes('private'));
-  await assert.rejects(convert(rows,async()=>({}),'-42',12,{media:true,anonymize:true},()=>{}),/media_url/);
+  const partial=await convert(rows,async()=>({}),'-42',12,{media:true,anonymize:true},()=>{});
+  assert.deepEqual(partial[0].attachments.map(a=>a.resolutionError),['media_url','media_url']);
+});
+
+test('one inaccessible file, new attachment type or unsafe URL cannot force a history rescan',async()=>{
+  const rows=[{...row(7,300),attaches:[
+    {_type:'FILE',fileId:1},{_type:'POLL'},{_type:'PHOTO',baseUrl:'https://example.org/a'},
+    {_type:'PHOTO',baseUrl:'https://i.oneme.ru/image'}]}, row(8,400)];
+  const items=await convert(rows,async()=>{throw Error('private')},'-42',12,{media:true,anonymize:true},()=>{});
+  assert.equal(items.length,2);
+  assert.deepEqual(items[0].attachments.map(a=>a.resolutionError),['lookup_failed','unsupported_attachment','media_url',undefined]);
+  assert.equal(items[0].attachments[3].downloadable,true);
+  assert.doesNotMatch(JSON.stringify(items),/private|example.org/);
 });

@@ -79,38 +79,46 @@ async function socketMessages(rows, request, chatId, self, options, guard, names
         continue;
       }
       if (a._type === 'SHARE') {
-        if (options.links && a.url) message.attachments.push({kind:'file-or-link',url:String(a.url),name:String(a.title || a.url),downloadable:false});
+        if (options.links && /^https?:\/\//i.test(a.url)) message.attachments.push({kind:'file-or-link',url:String(a.url),name:String(a.title || a.url),downloadable:false});
         continue;
       }
       if (!options.media) continue;
       const kind = {PHOTO:'photo',AUDIO:'voice',VIDEO:a.videoType==='CIRCLE'?'video-message':'video',
         FILE:'file',STICKER:'sticker'}[a._type];
-      if (!kind) throw Error('unsupported_attachment');
       const category = kind==='video-message'?'videoMessage':kind==='file' &&
         /\.gif$/i.test(a.name||'')?'gif':kind==='file' && /\.(mp3|wav|m4a|ogg|flac)$/i.test(a.name||'')?'audio':kind;
       if (options.mediaTypes?.[category]===false) continue;
-      let url = a.baseUrl || a.url;
-      const messageId = String(row.id);
-      if (kind==='file' && a.fileId!=null) {
-        url = (await request(88,{chatId,messageId,fileId:String(a.fileId)})).url;
-      } else if (a._type==='VIDEO' && a.videoId!=null) {
-        const video = await request(83,{chatId,messageId,videoId:String(a.videoId),token:a.token || ''});
-        const key = Object.keys(video).filter(k=>/^MP4_\d+$/i.test(k)).sort((a,b)=>+b.slice(4)- +a.slice(4))[0];
-        url = video[key] || video.dynamicUrl;
+      const fallbackName=String(a.name || a.fileName || a.title || 'Вложение');
+      try {
+        let url = a.baseUrl || a.url || a.photo?.baseUrl;
+        if (!kind) throw Error('unsupported_attachment');
+        const messageId = String(row.id);
+        if (kind==='file' && a.fileId!=null) {
+          url = (await request(88,{chatId,messageId,fileId:String(a.fileId)})).url;
+        } else if (a._type==='VIDEO' && a.videoId!=null) {
+          const video = await request(83,{chatId,messageId,videoId:String(a.videoId),token:a.token || ''});
+          const key = Object.keys(video).filter(k=>/^MP4_\d+$/i.test(k)).sort((a,b)=>+b.slice(4)- +a.slice(4))[0];
+          url = video[key] || video.dynamicUrl;
+        }
+        if (typeof url!=='string' || !/^https:\/\//i.test(url)) throw Error('media_url');
+        const parsed = new URL(url);
+        if (parsed.username || parsed.password || parsed.port ||
+            !/^(?:([\w-]+\.)*max\.ru|(?:i|fd|a)\.oneme\.ru|(?:iv|maxvd\d+)\.okcdn\.ru)$/.test(parsed.hostname)) {
+          throw Error('media_url');
+        }
+        const ext = {photo:'jpg',voice:'ogg',video:'mp4','video-message':'mp4',sticker:'webp'}[kind];
+        const name = a.name || a.fileName || kind+'-'+(message.attachments.length+1)+(ext?'.'+ext:'');
+        message.attachments.push({kind,url,name:String(name),downloadable:true});
+      } catch(error) {
+        guard();
+        const resolutionError=!kind?'unsupported_attachment':error.message==='media_url'?'media_url':'lookup_failed';
+        message.attachments.push({kind:kind || 'file',name:fallbackName,source:'socket-unavailable',
+          downloadable:false,url:null,resolutionError});
       }
-      if (typeof url!=='string' || !/^https:\/\//i.test(url)) throw Error('media_url');
-      const parsed = new URL(url);
-      if (parsed.username || parsed.password || parsed.port ||
-          !/^(?:([\w-]+\.)*max\.ru|(?:i|fd|a)\.oneme\.ru|(?:iv|maxvd\d+)\.okcdn\.ru)$/.test(parsed.hostname)) {
-        throw Error('media_url');
-      }
-      const ext = {photo:'jpg',voice:'ogg',video:'mp4','video-message':'mp4',sticker:'webp'}[kind];
-      const name = a.name || a.fileName || kind+'-'+(message.attachments.length+1)+(ext?'.'+ext:'');
-      message.attachments.push({kind,url,name:String(name),downloadable:true});
     }
     if (options.links) {
       const urls = [...text.matchAll(/https?:\/\/[^\s<>"']+/giu)].map(m=>m[0].replace(/[.,!?;]+$/,''));
-      for (const item of row.markup || []) if (item.url) urls.push(String(item.url));
+      for (const item of row.markup || []) if (/^https?:\/\//i.test(item.url)) urls.push(String(item.url));
       for (const url of new Set(urls)) if (!message.attachments.some(a=>a.url===url)) {
         message.attachments.push({kind:'file-or-link',url,name:url,downloadable:false});
       }

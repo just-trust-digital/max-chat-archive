@@ -30,8 +30,11 @@ def respond(ws):
             assert query["chatId"] == -42
             data = dict(messages=[
                 dict(id=2**60, time=1797337800000, sender=11, text="Hello 🙂",
-                     attaches=[dict(_type="PHOTO", baseUrl="https://i.oneme.ru/a")]),
+                     attaches=[dict(_type="PHOTO", baseUrl="https://i.oneme.ru/a"),
+                               dict(_type="FILE", fileId=123), dict(_type="UNKNOWN")]),
                 dict(id=2**60-1, time=1797000000000, sender=12, text="outside")])
+        elif op == 88:
+            data = dict(error="expired")
         elif op == 180:
             assert query == {"chatId": -42, "messageIds": [2**60]}
             data = dict(messagesReactions={str(2**60):dict(counters=[dict(reaction="👍", count=2)])})
@@ -86,6 +89,7 @@ with sync_playwright() as pw:
             if mode == "websocket":
                 assert result["participants"][0]["self"] and item["reactions"] == ["👍 2"]
                 assert item["text"] == "Hello 🙂" and item["author"] == "Test"
+                assert [a.get("resolutionError") for a in item["attachments"]] == [None, "lookup_failed", "unsupported_attachment"]
                 assert item["direction"] == "out" and item["attachments"][0]["kind"] == "photo"
             else:
                 assert item["text"] == "DOM"

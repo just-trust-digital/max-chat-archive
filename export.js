@@ -328,6 +328,7 @@
       if (attachment.posterUrl && used.has(attachment.posterUrl)) attachment.posterPath=used.get(attachment.posterUrl);
     }
     for (const message of chat.messages) for (const attachment of message.attachments) {
+      if (attachment.source === 'socket-unavailable') report.skippedMedia.push(failure(attachment,'MAX не предоставил адрес вложения',{code:'address_unavailable',detail:attachment.resolutionError}));
       if (attachment.source === 'download-button') report.skippedMedia.push(failure(attachment,'Веб-версия не показывает прямой адрес файла',{code:'address_unavailable'}));
       if (attachment.source === 'voice-tile') report.skippedMedia.push(failure(attachment,'Не удалось получить голосовое сообщение',{code:'address_unavailable',detail:attachment.resolutionError || 'message_not_revisited'}));
       if (attachment.source === 'photo-tile') report.skippedMedia.push(failure(attachment,'Не удалось получить фотографию из просмотрщика MAX',{code:'address_unavailable',detail:attachment.resolutionError || 'message_not_revisited',diagnostics:attachment.resolutionDiagnostics}));
