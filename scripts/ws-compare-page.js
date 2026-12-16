@@ -1,0 +1,148 @@
+// Included inside a private closure by build-ws-comparison.cjs.
+// Only use a socket after observing the web client's history request.
+async function compareOpenChat(scope, collectDom, title) {
+  const active = () => location.origin === 'https://web.max.ru' &&
+    location.pathname === '/' + scope.chatId && Date.now() < scope.expires;
+  if (!active()) return;
+  const guard = () => {
+    if (!active() || title() !== scope.title) throw Error('changed');
+  };
+  const report = {version:1, stage:'waiting'};
+  const Native = window.WebSocket;
+  const cleanup = [];
+  let connection, pending, sequence, binary, version;
+  function observe(ws) {
+    if (!/^wss:\/\/([\w-]+\.)*max\.ru\//i.test(ws.url)) return;
+    const original = ws.send;
+    const wrapped = function(data) {
+      if (active() && !connection) {
+        try {
+          if (typeof data === 'string') {
+            if (/"opcode"\s*:\s*49\b/.test(data)) {
+              const req = JSON.parse(data);
+              if (req.opcode === 49 && req.cmd === 0 && String(req.payload.chatId) === scope.chatId) {
+                connection = ws; binary = false; version = req.ver; sequence = 1000000000;
+              }
+            }
+          } else if (data instanceof ArrayBuffer || ArrayBuffer.isView(data)) {
+            const bytes = data instanceof ArrayBuffer ? new Uint8Array(data) :
+              new Uint8Array(data.buffer,data.byteOffset,data.byteLength);
+            if (bytes.length >= 10 && bytes[1] === 0 && bytes[4] === 0 && bytes[5] === 49 &&
+                !bytes[6] && String(unpackHistory(bytes.subarray(10)).chatId) === scope.chatId) {
+              connection = ws; binary = true; version = bytes[0];
+              sequence = ((bytes[2]*256+bytes[3])+32768)&65535;
+            }
+          }
+        } catch { report.stage = 'unknown_request'; }
+      }
+      return original.call(this,data);
+    };
+    ws.send = wrapped;
+    function receive(event) {
+      if (ws !== connection || !pending) return;
+      const current = pending;
+      try {
+        let body, cmd;
+        if (binary) {
+          if (!(event.data instanceof ArrayBuffer)) return;
+          const bytes = new Uint8Array(event.data);
+          if (bytes.length < 10) return;
+          const head = new DataView(event.data);
+          if (head.getUint16(2) !== current.seq || head.getUint16(4) !== 49) return;
+          cmd = bytes[1];
+          if (![1,3].includes(cmd)) return;
+          event.stopImmediatePropagation();
+          if ((head.getUint32(6)&0xffffff) !== bytes.length-10 || bytes[6]>127) throw Error('frame');
+          const raw = bytes.subarray(10);
+          body = unpackHistory(bytes[6] ? expandHistory(raw) : raw);
+        } else {
+          if (typeof event.data !== 'string' || !event.data.includes(String(current.seq))) return;
+          const frame = JSON.parse(event.data, (_,v,context) =>
+            typeof v === 'number' && Number.isInteger(v) && !Number.isSafeInteger(v) ? context.source : v);
+          if (frame.seq !== current.seq || frame.opcode !== 49 || ![1,3].includes(frame.cmd)) return;
+          event.stopImmediatePropagation();
+          cmd = frame.cmd;
+          body = frame.payload;
+        }
+        if (cmd !== 1 || body?.error) throw Error('rejected');
+        guard();
+        current.resolve(body);
+      } catch { current.reject(Error('response')); }
+    }
+    ws.addEventListener('message',receive,true);
+    cleanup.push(() => {
+      ws.removeEventListener('message',receive,true);
+      if (ws.send === wrapped) delete ws.send;
+    });
+  }
+  const tracked = new Proxy(Native,{construct(target,args,newTarget) {
+    const ws = Reflect.construct(target,args,newTarget);
+    observe(ws);
+    return ws;
+  }});
+  window.WebSocket = tracked;
+  async function request(opcode,payload) {
+    guard();
+    if (opcode !== 49 || payload.chatId !== scope.chatId || connection.readyState !== 1) throw Error('scope');
+    const seq = sequence--;
+    const data = binary ? packHistory(seq,payload,version) : JSON.stringify({
+      ver:version,cmd:0,seq,opcode,payload:{...payload,chatId:Number(scope.chatId)}
+    });
+    let timer;
+    try {
+      return await new Promise((resolve,reject) => {
+        pending = {seq,resolve,reject};
+        timer = setTimeout(()=>reject(Error('timeout')),10000);
+        connection.send(data);
+      });
+    } finally { clearTimeout(timer); pending = null; }
+  }
+  try {
+    for (let i=0;i<120 && active();i++) {
+      if (connection && title()===scope.title && document.querySelector('.openedChat .messageWrapper')) break;
+      await new Promise(r=>setTimeout(r,250));
+    }
+    guard();
+    if (!connection || ![10,11].includes(version)) return;
+    report.transport = binary ? 'binary' : 'json';
+    report.stage = 'socket';
+    const start = performance.now();
+    const result = await readSocketHistory(request, {chatId:scope.chatId,start:0,end:Date.now(),size:100,maxPages:50});
+    report.ws = {ms:Math.round(performance.now()-start), count:result.messages.length,
+      pages:result.pages, reason:result.reason};
+    guard();
+    report.stage = 'dom';
+    const tick = performance.now();
+    const dom = await collectDom({limit:5000,media:false,downloadMedia:false},()=>{},guard);
+    guard();
+    report.dom = {ms:Math.round(performance.now()-tick),count:dom.messages.length,
+      reason:dom.reason,gaps:dom.gaps,scrolls:dom.history.scrollAttempts,initial:dom.history.initialMessages};
+    const norm = s => String(s ?? '').replace(/\s+/gu,' ').trim();
+    const index = new Map();
+    for (const row of result.messages) {
+      const key = norm(row.text);
+      if (key) index.set(key,(index.get(key)||0)+1);
+    }
+    report.wsText = [...index.values()].reduce((a,b)=>a+b,0);
+    report.domText = report.matchedText = 0;
+    for (const row of dom.messages) {
+      const key = norm(row.text);
+      if (!key) continue;
+      report.domText++;
+      if (index.get(key)) { index.set(key,index.get(key)-1); report.matchedText++; }
+    }
+    report.stage = 'done';
+  } catch (e) {
+    report.error = ['changed','timeout','response','scope'].includes(e.message) ? e.message : 'unsupported';
+  } finally {
+    if (window.WebSocket === tracked) window.WebSocket = Native;
+    for (const release of cleanup) release();
+    if (active()) {
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(new Blob([JSON.stringify(report)],{type:'application/json'}));
+      link.download = 'max-history-comparison.json';
+      link.click();
+      setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+    }
+  }
+}
