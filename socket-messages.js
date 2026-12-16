@@ -1,5 +1,32 @@
 // Project only fields used by the archive. Keep wire objects, account data
 // and file access tokens inside the page, out of checkpoints and reports.
+function socketContactName(contact) {
+  const entries = contact.names || [];
+  const name = ['CUSTOM','ONEME','FULL_NAME'].map(type=>entries.find(n=>n.type===type))
+    .filter(Boolean).map(n=>[n.firstName,n.lastName].filter(Boolean).join(' ').trim() || n.name)
+    .find(Boolean);
+  return name || ['FIRST_NAME','LAST_NAME'].map(t=>entries.find(n=>n.type===t)?.name).filter(Boolean).join(' ');
+}
+async function socketMembers(request,chatId,self,guard) {
+  const people=new Map(), seen=new Set();
+  let marker=0, complete=true;
+  while(seen.size<200 && !seen.has(String(marker))) {
+    guard();
+    seen.add(String(marker));
+    const page=await request(59,{chatId,type:'MEMBER',marker,count:50});
+    if(!Array.isArray(page.members)) break;
+    for(const member of page.members) {
+      const contact=member.contact;
+      const name=contact && socketContactName(contact);
+      if(!name || !contact.id) {complete=false;continue;}
+      people.set(String(contact.id),{name,role:String(member.role || ''),self:String(contact.id)===String(self)});
+    }
+    marker=page.marker;
+    if(!marker || marker==='0') return {participants:[...people.values()],
+      participantsStatus:!people.size?'unavailable':complete?'complete':'partial'};
+  }
+  return {participants:[...people.values()],participantsStatus:people.size?'partial':'unavailable'};
+}
 async function socketMessages(rows, request, chatId, self, options, guard, names=new Map()) {
   const ids = new Set();
   const include = id => { if (id != null && /^\d+$/.test(String(id))) ids.add(String(id)); };
@@ -15,12 +42,8 @@ async function socketMessages(rows, request, chatId, self, options, guard, names
     guard();
     const result = await request(32,{contactIds:list.slice(i,i+100)});
     for (const contact of result.contacts || []) {
-      const entries = contact.names || [];
-      const name = ['CUSTOM','ONEME','FULL_NAME'].map(type=>entries.find(n=>n.type===type))
-        .filter(Boolean).map(n=>[n.firstName,n.lastName].filter(Boolean).join(' ').trim() || n.name)
-        .find(Boolean);
-      const split=['FIRST_NAME','LAST_NAME'].map(t=>entries.find(n=>n.type===t)?.name).filter(Boolean).join(' ');
-      if ((name || split) && ids.has(String(contact.id))) names.set(String(contact.id),String(name || split));
+      const name=socketContactName(contact);
+      if (name && ids.has(String(contact.id))) names.set(String(contact.id),String(name));
     }
   }
   const author = id => options.anonymize ? '' : names.get(String(id)) || '';

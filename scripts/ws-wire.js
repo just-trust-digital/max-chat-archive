@@ -1,6 +1,6 @@
 // Restricted MessagePack subset. Only encode read operations used by export.
 function packHistory(seq, payload, version = 10, opcode = 49) {
-  if (![32,49,83,88].includes(opcode)) throw Error('operation');
+  if (![32,49,59,83,88,180].includes(opcode)) throw Error('operation');
   const data = new Uint8Array(8192);
   const view = new DataView(data.buffer);
   data[0] = version;
@@ -15,21 +15,24 @@ function packHistory(seq, payload, version = 10, opcode = 49) {
     data[at++] = 160 + key.length;
     for (const ch of key) data[at++] = ch.charCodeAt(0);
     if (typeof value === 'boolean') data[at++] = value ? 195 : 194;
-    else if (key === 'contactIds') {
+    else if (key === 'contactIds' || key === 'messageIds') {
       if (!Array.isArray(value) || value.length > 100) throw Error('contacts');
       data[at++] = 220;
       view.setUint16(at,value.length); at+=2;
       for (const id of value) {
         data[at++] = 211;
-        view.setBigInt64(at,BigInt(id)); at+=8;
+        const n=BigInt(id);
+        if(n<0n || n>=(1n<<64n)) throw Error('id');
+        if(n>=(1n<<63n)) data[at-1]=207;
+        view.setBigUint64(at,n); at+=8;
       }
-    } else if (key === 'token') {
+    } else if (key === 'token' || (key === 'type' && value === 'MEMBER')) {
       const bytes = new TextEncoder().encode(value);
       if (bytes.length > 4096) throw Error('size');
       data[at++] = 218;
       view.setUint16(at,bytes.length); at+=2;
       data.set(bytes,at); at+=bytes.length;
-    } else if (['chatId','from','fileId','videoId','messageId'].includes(key)) {
+    } else if (['marker','chatId','from','fileId','videoId','messageId'].includes(key)) {
       data[at++] = 211;
       const n = BigInt(value);
       if (n < -(1n<<63n) || n >= (1n<<64n)) throw Error('id');

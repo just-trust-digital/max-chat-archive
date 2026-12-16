@@ -553,14 +553,19 @@
             } else if (data.type==='done' && data.count===messages.length && data.count>0) {
               const reason=data.reason==='crossed_start'?'period_start':data.reason;
               if (!['top','period_start','message_limit'].includes(reason)) throw Error('boundary');
-              resolve({title,messages,complete:reason==='top',reason,gaps:0,
+              const group={};
+              if(options.participants && !options.anonymize && data.group && Array.isArray(data.group.participants)) {
+                group.participants=data.group.participants.map(p=>({name:String(p.name),role:String(p.role),self:p.self===true}));
+                group.participantsStatus=['complete','partial'].includes(data.group.participantsStatus)?data.group.participantsStatus:'unavailable';
+              }
+              resolve({...group,title,messages,complete:reason==='top',reason,gaps:0,
                 history:{method:'websocket',pages:data.pages,scrollAttempts:0,elapsedMs:Date.now()-began}});
             } else reject(Error(data.reason || 'unavailable'));
           } catch(e) { reject(e); }
         };
         const {limit,links,media,mediaTypes,anonymize,reactions}=options;
         window.postMessage({type:'max-archive-read-history-v1',path,
-          options:{start,end,limit,links,media,mediaTypes,anonymize,reactions}},location.origin,[port2]);
+          options:{start,end,limit,links,media,mediaTypes,anonymize,reactions,participants:options.participants}},location.origin,[port2]);
       });
     } finally {
       clearInterval(poll);
@@ -882,12 +887,16 @@
           const progress = value => port.postMessage({ type: 'progress', id: message.id, value });
           await waitForVisible(progress, message.chat?.title || openedTitle() || 'MAX', 0);
           const assertActive = message.chat ? await openChat(message.chat, progress) : currentChatGuard();
-          const contact=await collectContact(message.options,assertActive);
-          const contacts={...await collectParticipants(message.options,progress,assertActive),contact};
           const route=globalThis.location?.pathname || '/';
+          const group=/^\/-\d+$/.test(route);
+          const contact=group?null:await collectContact(message.options,assertActive);
+          const contacts=group ? {participants:[],participantsStatus:message.options.participants && !message.options.anonymize?'unavailable':'excluded',contact}
+            : {...await collectParticipants(message.options,progress,assertActive),contact};
           const sourceUrl=route!=='/' && globalThis.location?.origin==='https://web.max.ru' ? globalThis.location.origin+route : null;
-          const result = {...await exportOpen(message.options, progress, assertActive, value=>checkpoint(message.id,{...value,...contacts})),...contacts,sourceUrl};
-          const self=contacts.participants.find(person=>person.self)?.name;
+          const result = {...contacts,...await exportOpen(message.options, progress, assertActive, value=>checkpoint(message.id,{...contacts,...value})),sourceUrl};
+          if(group && result.history?.method==='scroll') Object.assign(result,await collectParticipants(message.options,progress,assertActive));
+          assertActive();
+          const self=result.participants.find(person=>person.self)?.name;
           if(self) for(const item of result.messages) if(item.direction==='out') item.author=self;
           const messages = result.messages;
           for (let index = 0; index < messages.length; index += 250) {

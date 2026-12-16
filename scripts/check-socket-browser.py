@@ -32,6 +32,12 @@ def respond(ws):
                 dict(id=2**60, time=1797337800000, sender=11, text="Hello 🙂",
                      attaches=[dict(_type="PHOTO", baseUrl="https://i.oneme.ru/a")]),
                 dict(id=2**60-1, time=1797000000000, sender=12, text="outside")])
+        elif op == 180:
+            assert query == {"chatId": -42, "messageIds": [2**60]}
+            data = dict(messagesReactions={str(2**60):dict(counters=[dict(reaction="👍", count=2)])})
+        elif op == 59:
+            assert query == {"chatId": -42, "type":"MEMBER", "marker":0, "count":50}
+            data = dict(members=[dict(contact=dict(id=11,names=[dict(type="ONEME", name="Test")]))])
         elif op == 32:
             assert query["contactIds"] == [11]
             data = dict(contacts=[dict(id=11, names=[dict(type="ONEME", name="Test")])])
@@ -68,16 +74,17 @@ with sync_playwright() as pw:
                   if(m.type==='checkpoint-end') port.postMessage({type:'checkpoint-ack',token:m.token});
                   if(m.type==='chunk') items.push(...m.messages);
                   if(m.type==='error') reject(Error(m.error));
-                  if(m.type==='result'){clearTimeout(timer);port.disconnect();resolve({items,history:m.value.history});}
+                  if(m.type==='result'){clearTimeout(timer);port.disconnect();resolve({items,participants:m.value.participants,history:m.value.history});}
                 });
                 port.postMessage({type:'export',id:1,options:{limit:100,from:'2026-12-14',
-                  to:'2026-12-16',media:true,downloadMedia:true,participants:false}});
+                  to:'2026-12-16',media:true,downloadMedia:true,participants:true,reactions:true}});
               });
             }""")
             print(mode, result["history"], flush=True)
             assert result["history"]["method"] == mode and len(result["items"]) == 1
             item = result["items"][0]
             if mode == "websocket":
+                assert result["participants"][0]["self"] and item["reactions"] == ["👍 2"]
                 assert item["text"] == "Hello 🙂" and item["author"] == "Test"
                 assert item["direction"] == "out" and item["attachments"][0]["kind"] == "photo"
             else:

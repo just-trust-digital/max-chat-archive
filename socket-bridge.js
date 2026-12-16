@@ -103,11 +103,25 @@
     if (!['top','crossed_start','message_limit'].includes(result.reason) || !result.messages.length) throw Error('boundary');
     for (let i=0;i<result.messages.length;i+=250) {
       const batch=result.messages.slice(i,i+250);
+      if (options.reactions) {
+        const missing=batch.filter(row=>!row.reactionInfo);
+        for(let j=0;j<missing.length;j+=100) {
+          const rows=missing.slice(j,j+100);
+          const data=await request(180,{chatId,messageIds:rows.map(row=>row.id)});
+          for(const row of rows) row.reactionInfo=data.messagesReactions?.[String(row.id)];
+        }
+      }
       const items=await socketMessages(batch,request,chatId,state.self,options,guard,names);
       guard();
       port.postMessage({type:'batch',items});
     }
-    port.postMessage({type:'done',reason:result.reason,pages:result.pages,count:result.messages.length});
+    let group;
+    if(options.participants && !options.anonymize && chatId.startsWith('-')) {
+      try {group=await socketMembers(request,chatId,state.self,guard);}
+      catch {group={participants:[],participantsStatus:'unavailable'};}
+      guard();
+    }
+    port.postMessage({type:'done',group,reason:result.reason,pages:result.pages,count:result.messages.length});
   }
   window.addEventListener('message',async event=>{
     if (event.source!==window || event.origin!==location.origin || event.data?.type!==marker ||

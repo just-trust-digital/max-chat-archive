@@ -8,7 +8,7 @@ if (!/^-?[1-9]\d*$/.test(chatId) || !Number.isSafeInteger(Number(chatId)) || !ti
 const scope = {chatId,title,expires:Date.now()+30*60*1000};
 const dest = path.resolve(__dirname,'../output/ws-check');
 const read = file => fs.readFileSync(path.resolve(__dirname,'..',file),'utf8');
-const source = read('content.js');
+const source = read('content.js').replace('typeof MessageChannel', 'typeof undefined');
 const cut = source.indexOf('  chrome.runtime.onConnect.addListener(');
 if (cut < 1) throw Error('Content entry missing');
 const code = [
