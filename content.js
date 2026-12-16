@@ -682,6 +682,26 @@
     }
   }
   let activeOperation = null;
+  let exportBanner;
+  function hideExportStatus(port) {
+    if (exportBanner?.port !== port) return;
+    exportBanner.node.remove();
+    clearInterval(exportBanner.timer);
+    exportBanner = null;
+  }
+  function showExportStatus(port) {
+    if (exportBanner || !document.body?.append) return;
+    const node = document.createElement('div');
+    node.setAttribute('role','status');
+    node.style.cssText = 'all:initial;position:fixed;z-index:2147483647;inset:auto auto max(82px,env(safe-area-inset-bottom)) 50%;transform:translateX(-50%);pointer-events:none;box-sizing:border-box;max-width:calc(100vw - 24px);width:max-content';
+    const label = document.createElement('div');
+    label.textContent = 'Идёт экспорт · Оставьте MAX открытым';
+    label.style.cssText = 'font:600 14px/1.45 system-ui,sans-serif;color:white;background:#114f89;border:1px solid #78b9fa;border-radius:20px;box-shadow:0 3px 14px #0003;padding:9px 16px;text-align:center';
+    node.attachShadow({mode:'closed'}).append(label);
+    document.body.append(node);
+    const timer = setInterval(() => { if (!chrome.runtime?.id) hideExportStatus(port); }, 2000);
+    exportBanner = {port,node,timer};
+  }
   chrome.runtime.onConnect.addListener(port => {
     if (port.name !== 'max-export') return;
     const acknowledgements = new Map();
@@ -697,9 +717,10 @@
       port.postMessage({type:'checkpoint-end',id,token});
       await acknowledged;
     }
-    port.onDisconnect?.addListener(() => { for(const ack of acknowledgements.values()) ack.reject(new Error('Связь со страницей экспорта потеряна.')); acknowledgements.clear(); if (activeOperation?.port === port) { cancelled = true; for (const cancel of captureCancellations) cancel(); } });
+    port.onDisconnect?.addListener(() => { hideExportStatus(port); for(const ack of acknowledgements.values()) ack.reject(new Error('Связь со страницей экспорта потеряна.')); acknowledgements.clear(); if (activeOperation?.port === port) { cancelled = true; for (const cancel of captureCancellations) cancel(); } });
     port.onMessage.addListener(async message => {
       if(message.type==='checkpoint-ack') {const ack=acknowledgements.get(message.token); acknowledgements.delete(message.token); if(message.error) {const error=new Error(message.error);error.code='CHECKPOINT_WRITE';ack?.reject(error);} else ack?.resolve(); return;}
+      if (message.type === 'end-run') { hideExportStatus(port); return; }
       let ownsOperation = false;
       try {
         if (message.type === 'cancel') { if (activeOperation?.port !== port) return; cancelled = true; for (const cancelCapture of captureCancellations) cancelCapture(); return; }
@@ -710,6 +731,7 @@
         if (message.type === 'discover') port.postMessage({ type: 'result', id: message.id, value: await discover() });
         if (message.type === 'current') port.postMessage({ type: 'result', id: message.id, value: { title: openedTitle() } });
         if (message.type === 'export') {
+          if (message.showStatus) showExportStatus(port);
           globalThis.window?.postMessage({marker:'max-archive-download-capture',type:'export-start'},globalThis.location?.origin);
           const progress = value => port.postMessage({ type: 'progress', id: message.id, value });
           await waitForVisible(progress, message.chat?.title || openedTitle() || 'MAX', 0);

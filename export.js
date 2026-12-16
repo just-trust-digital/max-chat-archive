@@ -74,16 +74,26 @@
     if (total && completed != null) { stageProgress.max = total; stageProgress.value = completed; }
     else stageProgress.removeAttribute('value');
   }
+  function connectionError() {
+    return Object.assign(new Error('Обновите вкладку MAX, затем нажмите «Обновить» в списке чатов.'), {code:'TAB_DISCONNECTED'});
+  }
   function call(type, data = {}, onProgress = () => {}, onCheckpoint = async () => {}) {
     return new Promise((resolve, reject) => {
+      if (!port) connect();
       const id = ++sequence;
       pending.set(id, { resolve, reject, onProgress, onCheckpoint, chunks: [] });
-      port.postMessage({ type, id, ...data });
+      try { port.postMessage({ type, id, ...data }); }
+      catch { pending.delete(id); port = null; reject(connectionError()); }
     });
   }
   function connect() {
     if (!Number.isInteger(tabId) || tabId < 1) throw new Error('Вкладка MAX не выбрана. Откройте экспорт через значок расширения.');
-    port = chrome.tabs.connect(tabId, { name: 'max-export' });
+    try { port = chrome.tabs.connect(tabId, { name: 'max-export' }); }
+    catch { throw connectionError(); }
+    const channel = port;
+    const acknowledge = value => {
+      if(port === channel) { try { channel.postMessage(value); } catch { /* disconnect rejects the request */ } }
+    };
     port.onMessage.addListener(message => {
       const job = pending.get(message.id);
       if (!job) return;
@@ -93,8 +103,8 @@
         const copy=job.checkpoint;job.checkpoint=null;
         if(copy?.token!==message.token) return;
         Promise.resolve().then(()=>job.onCheckpoint({...copy.value,messages:copy.chunks.flat()})).then(
-          ()=>port?.postMessage({type:'checkpoint-ack',token:message.token}),
-          error=>port?.postMessage({type:'checkpoint-ack',token:message.token,error:`Не удалось сохранить копию: ${error.message}`}));
+          ()=>acknowledge({type:'checkpoint-ack',token:message.token}),
+          error=>acknowledge({type:'checkpoint-ack',token:message.token,error:`Не удалось сохранить копию: ${error.message}`}));
         return;
       }
       if (message.type === 'progress') return job.onProgress(message.value);
@@ -104,12 +114,11 @@
       else job.resolve(message.value?.messages ? { ...message.value, messages: job.chunks.flat() } : message.value);
     });
     port.onDisconnect.addListener(() => {
-      for (const job of pending.values()) {
-        const error = new Error('Связь с MAX потеряна. Не закрывайте и не обновляйте вкладку во время экспорта.');
-        error.code = 'TAB_DISCONNECTED';
-        job.reject(error);
-      }
-      pending.clear(); port = null; note('Связь с вкладкой MAX потеряна.', true);
+      void chrome.runtime.lastError;
+      if (port !== channel) return;
+      const error = connectionError();
+      for (const job of pending.values()) job.reject(error);
+      pending.clear(); port = null; note(error.message, true);
     });
   }
   async function showMax() {
@@ -389,7 +398,7 @@
         rows[index].textContent = `${info?.title || 'Открытый чат'} — чтение истории`;
         stage(`Чат ${index + 1} из ${selected.length}: чтение истории…`);
         try {
-          const result = await call('export', { chat: info, options: settings }, value => {
+          const result = await call('export', { showStatus:true, chat: info, options: settings }, value => {
             visibilityPrompt(value.stage === 'visibility');
             const phase = value.stage === 'visibility' ? 'Ожидание показа MAX — откройте вкладку MAX' : value.stage === 'participants' ? `Чтение списка участников: ${value.memberCount || 0}` : value.stage === 'opening' ? 'Открытие чата' : value.stage === 'waiting' ? 'MAX подготавливает историю' : value.stage === 'history-ready' ? 'История прочитана' : value.stage === 'resolving' ? 'Получение адресов файлов' : 'Загрузка истории';
             const files = value.stage === 'resolving' ? `; получение адресов: ${value.fileCount || 0} из ${value.fileTotal || 0}${value.fileName ? `; ${value.fileName}, ${value.fileElapsed || 0} с` : ''}` : '';
@@ -440,7 +449,7 @@
           await queueUnexpected(error);
           report.errors.push({ ...identity, chat: info?.title || 'Открытый чат', error: error.message });
           rows[index].textContent = `${info?.title || 'Открытый чат'} — ошибка: ${error.message}`;
-          if (['MAX_HIDDEN','CHECKPOINT_WRITE','EXPORT_BUSY','DIRECTORY_WRITE','ARCHIVE_LIMIT'].includes(error.code)) stopped = true;
+          if (['TAB_DISCONNECTED','MAX_HIDDEN','CHECKPOINT_WRITE','EXPORT_BUSY','DIRECTORY_WRITE','ARCHIVE_LIMIT'].includes(error.code)) stopped = true;
         }
         $('progress').value = index + 1;
         $('overall-text').textContent = `Обработано ${index + 1} из ${selected.length} чатов`;
@@ -468,6 +477,7 @@
       } else note(report.errors[0]?.error || 'Нет данных для архива.', true);
     } catch (error) { await queueUnexpected(error); note(error.message,true); }
     finally {
+      try { port?.postMessage({type:'end-run'}); } catch { /* tab closed */ }
       if (heartbeat) clearInterval(heartbeat);
       if (runToken) await MaxReportStore.finishRun(runToken).catch(() => {});
       visibilityPrompt(false);

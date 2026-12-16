@@ -44,3 +44,20 @@ test('export activates MAX before reading and returns to its report after saving
   assert.equal(node('progress-text').textContent, 'Экспорт завершён');
   assert.ok(downloads.some(name => name.endsWith('/max-archive-summary.html')));
 });
+
+test('disconnected MAX tab consumes lastError and reconnects on the next request',async()=>{
+ const node={style:{},addEventListener(){},setAttribute(){}};
+ let disconnect,receive,reads=0,connections=0;
+ const source=fs.readFileSync('export.js','utf8').replace('  init();','  globalThis.call=call;');
+ const ctx={document:{getElementById:()=>node, querySelectorAll:()=>[]},URLSearchParams,location:{search:'?tab=7'},
+  chrome:{runtime:{get lastError(){reads++;return {message:'Receiving end does not exist.'};}},tabs:{connect(){
+   connections++;
+   return {onDisconnect:{addListener(fn){disconnect=fn;}},onMessage:{addListener(fn){receive=fn;}},
+    postMessage({id}){if(connections===1) disconnect();else receive({id,type:'result',value:'ok'});}};
+  }}}};
+ vm.runInNewContext(source,ctx);
+ await assert.rejects(ctx.call('current'), /Обновите вкладку MAX/);
+ assert.equal(reads,1);
+ assert.equal(await ctx.call('discover'),'ok');
+ assert.equal(connections,2);
+});
