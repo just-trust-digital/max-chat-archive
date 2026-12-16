@@ -393,6 +393,7 @@
     const targets = new Map();
     if (!options.media || !options.downloadMedia) return { neededMessages: 0, unresolvedMessages: 0, scrollAttempts: 0 };
     for (const message of messages) {
+      if ((options.from || options.to) && !ArchiveFormat.inPeriod(message, options)) continue;
       if(typeof ArchiveFormat!=='undefined') message.attachments=message.attachments.filter(item=>ArchiveFormat.selected(item,options));
       if (!message.attachments.some(item => ['download-button','photo-tile','voice-tile'].includes(item.source))) continue;
       const key = mediaKey(message);
@@ -445,7 +446,7 @@
       else stable = 0;
       if (stable >= 12) break;
     }
-    const failedFiles = messages.flatMap(item => item.attachments).filter(item => item.source === 'photo-tile' || item.source === 'download-button').length;
+    const failedFiles = messages.filter(item => (!options.from && !options.to) || ArchiveFormat.inPeriod(item, options)).flatMap(item => item.attachments).filter(item => item.source === 'photo-tile' || item.source === 'download-button').length;
     return { neededMessages, unresolvedMessages: targets.size, failedFiles, scrollAttempts };
   }
   async function exportOpen(options, progress, assertActive = () => {}, checkpoint = async () => {}) {
@@ -486,6 +487,10 @@
       const paused = await waitForVisible(progress, title, messages.length);
       visibilityPausedMs += paused; history.visibilityWaitMs += paused;
       assertActive();
+      if (options.from && messages.length) {
+        const firstDay = ArchiveFormat.dateOf(messages[0]);
+        if (firstDay && firstDay < options.from) { reason = 'period_start'; break; }
+      }
       if (messages.length >= options.limit) { reason = 'message_limit'; break; }
       if (Date.now() - started - visibilityPausedMs > 10 * 60 * 1000) { reason = 'timeout'; break; }
       const liveScroller = historyScroller();

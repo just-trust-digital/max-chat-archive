@@ -396,7 +396,7 @@
           }, chat => saveCopy(chat,'history'));
           stage(`Чат ${index + 1} из ${selected.length}: подготовка сообщений…`);
           if(ArchiveFormat.prepareChat) Object.assign(result,ArchiveFormat.prepareChat(result,settings));
-          const unknownDates = result.messages.filter(message => !ArchiveFormat.dateOf(message)).length;
+          const unknownDates = result.unknownDates ?? result.messages.filter(message => !ArchiveFormat.dateOf(message)).length;
           Object.assign(result,identity);
           result.messages = ArchiveFormat.filter(result.messages, settings);
           await saveCopy(result,'media');
@@ -424,7 +424,7 @@
           }
           report.chats.push(summary);
           if(directory) {ArchiveFormat.addIndex(directory,report.chats,settings.format);directory.add('report.json',JSON.stringify(report,null,2));await directory.flush();}
-          rows[index].textContent = `${result.title} — ${result.messages.length} сообщений${result.complete ? ', готово' : ', полнота истории не подтверждена'}`;
+          rows[index].textContent = `${result.title} — ${result.messages.length} сообщений${result.complete || result.reason==='period_start' ? ', готово' : ', полнота истории не подтверждена'}`;
         } catch (error) {
           await queueUnexpected(error);
           report.errors.push({ ...identity, chat: info?.title || 'Открытый чат', error: error.message });
@@ -450,7 +450,9 @@
           combinedZip.add('report.json', JSON.stringify(report, null, 2));
           await saveZip(combinedZip, `max-archive-${new Date().toISOString().slice(0, 10)}.zip`);
         }
-        note(`${directory?`Папка ${directory.name} сохранена. Откройте index.html.`:'ZIP сохранён.'} Чатов: ${report.chats.length}; ошибок: ${report.errors.length}; пропущенных файлов: ${report.skippedMedia.length}${ArchiveFormat.mediaSummary && report.skippedMedia.length?' ('+ArchiveFormat.mediaSummary(report.skippedMedia)+')':''}; ошибок JPG: ${report.conversionErrors?.length || 0}.`);
+        const excluded = (settings.from || settings.to) && report.chats.reduce((n,chat)=>n+(chat.unknownDates || 0),0);
+        const dateNotice = excluded ? ` Пропущено сообщений без даты: ${excluded}. Чтобы сохранить их, очистите обе даты и повторите экспорт.` : '';
+        note(`${directory?`Папка ${directory.name} сохранена. Откройте index.html.`:'ZIP сохранён.'} Чатов: ${report.chats.length}; ошибок: ${report.errors.length}; пропущенных файлов: ${report.skippedMedia.length}${ArchiveFormat.mediaSummary && report.skippedMedia.length?' ('+ArchiveFormat.mediaSummary(report.skippedMedia)+')':''}; ошибок JPG: ${report.conversionErrors?.length || 0}.${dateNotice}`);
         stage(stopped ? 'Экспорт остановлен' : 'Экспорт завершён');
       } else note(report.errors[0]?.error || 'Нет данных для архива.', true);
     } catch (error) { await queueUnexpected(error); note(error.message,true); }
@@ -509,7 +511,7 @@
       ArchiveFormat.add(zip,saved.path,chat,saved.settings.format);
       ArchiveFormat.addIndex(zip,[{title:chat.title,path:saved.path,messages:chat.messages.length,complete:chat.complete}],saved.settings.format);
       const missing=chat.messages.flatMap(message=>message.attachments).filter(item=>!item.localPath && item.kind!=='file-or-link');
-      const recoveryReport={recovered:true,retryReport:saved.retryReport,checkpointAt:saved.updatedAt,extensionVersion:saved.extensionVersion,options:saved.settings,chats:[{chatId:chat.chatId || saved.id,sourceKey:chat.sourceKey,path:saved.path,sourceUrl:chat.sourceUrl,title:chat.title,messages:chat.messages.length,complete:chat.complete,reason:chat.reason,history:chat.history,participants:chat.participants?.length || 0,participantsStatus:chat.participantsStatus || 'unavailable'}],skippedMedia:saved.retryReport?.skippedMedia || missing.map(item=>({chat:chat.title,chatId:chat.chatId || saved.id,path:saved.path,name:item.name,reason:'Файл отсутствует в сохранённой копии'})),missingFiles:missing.length,convertedImages:files.filter(file=>referenced.has(file.url) && file.imageConversion).map(file=>({localPath:file.localPath,originalLocalPath:file.originalLocalPath,sourceMimeType:file.sourceMimeType,imageConversion:file.imageConversion})),conversionErrors:files.filter(file=>referenced.has(file.url) && file.imageConversionError).map(file=>({localPath:file.localPath,reason:file.imageConversionError,originalPreserved:true}))};
+      const recoveryReport={recovered:true,retryReport:saved.retryReport,checkpointAt:saved.updatedAt,extensionVersion:saved.extensionVersion,options:saved.settings,chats:[{chatId:chat.chatId || saved.id,sourceKey:chat.sourceKey,path:saved.path,sourceUrl:chat.sourceUrl,title:chat.title,messages:chat.messages.length,complete:chat.complete,reason:chat.reason,unknownDates:chat.unknownDates,history:chat.history,participants:chat.participants?.length || 0,participantsStatus:chat.participantsStatus || 'unavailable'}],skippedMedia:saved.retryReport?.skippedMedia || missing.map(item=>({chat:chat.title,chatId:chat.chatId || saved.id,path:saved.path,name:item.name,reason:'Файл отсутствует в сохранённой копии'})),missingFiles:missing.length,convertedImages:files.filter(file=>referenced.has(file.url) && file.imageConversion).map(file=>({localPath:file.localPath,originalLocalPath:file.originalLocalPath,sourceMimeType:file.sourceMimeType,imageConversion:file.imageConversion})),conversionErrors:files.filter(file=>referenced.has(file.url) && file.imageConversionError).map(file=>({localPath:file.localPath,reason:file.imageConversionError,originalPreserved:true}))};
       zip.add('report.json',JSON.stringify(recoveryReport,null,2));
       if(saved.settings.format.includes('html') && ArchiveFormat.reportHtml) zip.add('report.html',ArchiveFormat.reportHtml(recoveryReport));
       show('Скачивание восстановленного ZIP…');

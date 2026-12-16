@@ -39,11 +39,16 @@ test('HTML escapes chat content and CSV neutralizes formulas', async () => {
   assert.ok(csv.includes("'=HYPERLINK"));
 });
 
-test('date filter keeps undated messages instead of discarding them', () => {
-  const rows = [{ dateLabel: '2026-09-20', time: '', attachments: [], reactions: [] }, { dateLabel: '', time: '', attachments: [], reactions: [] }];
-  const result = ArchiveFormat.filter(rows, { from: '2026-09-23', to: '', media: true, links: true, reactions: true });
-  assert.equal(result.length, 1);
-  assert.equal(result[0].dateLabel, '');
+test('one-sided and bounded dates exclude unknown days only when filtering', () => {
+  const rows = ['2026-11-30', '2026-12-01', '2026-12-02', ''].map(dateLabel => ({ dateLabel, attachments: [] }));
+  const days = options => Array.from(ArchiveFormat.filter(rows, options), item => item.date);
+  assert.deepEqual(days({from:'2026-12-01',to:''}), ['2026-12-01','2026-12-02']);
+  assert.deepEqual(days({to:'2026-12-01'}), ['2026-11-30','2026-12-01']);
+  assert.deepEqual(days({from:'2026-12-01',to:'2026-12-01'}), ['2026-12-01']);
+  assert.deepEqual(days({}), ['2026-11-30','2026-12-01','2026-12-02',null]);
+  const chat = ArchiveFormat.prepareChat({messages:rows},{from:'2026-12-01'});
+  assert.equal(chat.unknownDates, 1);
+  assert.equal(ArchiveFormat.prepareChat(chat,{from:'2026-12-01'}).unknownDates, 1);
 });
 
 test('date parser recognizes Russian MAX-style separators', () => {

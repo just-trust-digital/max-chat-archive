@@ -138,6 +138,18 @@ test('ISO datetime preserves its calendar day without guessing dates of earlier 
   assert.equal(result[1].time, '00:01');
 });
 
+test('from date stops reading at the first day before the period', async () => {
+  const scroller = { overflowY:'auto', scrollHeight:500, clientHeight:100, parentElement:null };
+  const rows = ['2026-11-30', '2026-12-01'].map(day => Object.assign(messageRow({time:day+'T12:00'}), {parentElement:scroller}));
+  const root = {querySelector: () => rows[0]};
+  const api = loadContent({title:'MAX',querySelector: s => s==='.openedChat'?root:null,querySelectorAll:()=>rows}, {instantWait:true});
+  const options = {limit:100,from:'2026-12-01'};
+  const chat = await api.exportOpen(options, () => {});
+  assert.equal(chat.reason, 'period_start');
+  assert.equal(chat.history.scrollAttempts, 0);
+  assert.equal(api.ArchiveFormat.prepareChat(chat, options).messages.length, 1);
+});
+
 test('discovery returns to the chat list when compact MAX has unmounted its rows', async () => {
   let opened = true, returned = 0;
   const row = { getClientRects: () => [1], parentElement: null, innerText: 'Чат', querySelector: selector => selector === 'a[href]' ? null : selector === '.cell' ? { click() { opened = true; } } : { textContent: 'Чат' }, getAttribute: () => null };
