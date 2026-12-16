@@ -1,5 +1,5 @@
 // Included inside a private closure by build-ws-comparison.cjs.
-// Only use a socket after observing the web client's history request.
+// Prefer a matching history request. Cached chats may open without one.
 async function compareOpenChat(scope, collectDom, title) {
   const active = () => location.origin === 'https://web.max.ru' &&
     location.pathname === '/' + scope.chatId && Date.now() < scope.expires;
@@ -10,14 +10,16 @@ async function compareOpenChat(scope, collectDom, title) {
   const report = {version:1, stage:'waiting'};
   const Native = window.WebSocket;
   const cleanup = [];
-  let connection, pending, sequence, binary, version;
+  let connection, pending, sequence, binary, version, candidate;
   function observe(ws) {
-    if (!/^wss:\/\/([\w-]+\.)*max\.ru\//i.test(ws.url)) return;
+    if (!/^wss:\/\/(?:[\w-]+\.)*(?:max|oneme)\.ru\/websocket(?:[?#]|$)/i.test(ws.url)) return;
+    report.sockets = (report.sockets || 0)+1;
     const original = ws.send;
     const wrapped = function(data) {
       if (active() && !connection) {
         try {
           if (typeof data === 'string') {
+            report.format = 'text';
             if (/"opcode"\s*:\s*49\b/.test(data)) {
               const req = JSON.parse(data);
               if (req.opcode === 49 && req.cmd === 0 && String(req.payload.chatId) === scope.chatId) {
@@ -25,14 +27,22 @@ async function compareOpenChat(scope, collectDom, title) {
               }
             }
           } else if (data instanceof ArrayBuffer || ArrayBuffer.isView(data)) {
+            report.format = 'bytes';
             const bytes = data instanceof ArrayBuffer ? new Uint8Array(data) :
               new Uint8Array(data.buffer,data.byteOffset,data.byteLength);
-            if (bytes.length >= 10 && bytes[1] === 0 && bytes[4] === 0 && bytes[5] === 49 &&
-                !bytes[6] && String(unpackHistory(bytes.subarray(10)).chatId) === scope.chatId) {
-              connection = ws; binary = true; version = bytes[0];
-              sequence = ((bytes[2]*256+bytes[3])+32768)&65535;
+            if (bytes.length >= 10 && bytes[1] === 0 && [10,11].includes(bytes[0])) {
+              candidate = {ws, ver:bytes[0], seq:(bytes[2]*256+bytes[3]+32768)&65535};
             }
-          }
+            if (bytes.length >= 10 && bytes[1] === 0 && bytes[4] === 0 && bytes[5] === 49) {
+              report.historyRequest = true;
+              const body = bytes.subarray(10);
+              const query = unpackHistory(bytes[6] ? expandHistory(body) : body);
+              if (String(query.chatId) === scope.chatId) {
+                connection = ws; binary = true; version = bytes[0];
+                sequence = ((bytes[2]*256+bytes[3])+32768)&65535;
+              }
+            }
+          } else report.format = 'other';
         } catch { report.stage = 'unknown_request'; }
       }
       return original.call(this,data);
@@ -66,6 +76,13 @@ async function compareOpenChat(scope, collectDom, title) {
         }
         if (cmd !== 1 || body?.error) throw Error('rejected');
         guard();
+        report.responses = (report.responses || 0)+1;
+        if (Array.isArray(body?.messages)) {
+          report.lastSize = body.messages.length;
+          report.later = body.messages.filter(m=>m.time>current.cursor).length;
+          report.invalidIds = body.messages.filter(m=>!(/^-?\d+$/.test(String(m.id)))).length;
+          report.invalidTimes = body.messages.filter(m=>!Number.isSafeInteger(m.time)).length;
+        }
         current.resolve(body);
       } catch { current.reject(Error('response')); }
     }
@@ -91,7 +108,7 @@ async function compareOpenChat(scope, collectDom, title) {
     let timer;
     try {
       return await new Promise((resolve,reject) => {
-        pending = {seq,resolve,reject};
+        pending = {seq,resolve,reject,cursor:payload.from};
         timer = setTimeout(()=>reject(Error('timeout')),10000);
         connection.send(data);
       });
@@ -99,12 +116,18 @@ async function compareOpenChat(scope, collectDom, title) {
   }
   try {
     for (let i=0;i<120 && active();i++) {
+      if (!connection && i>=16 && report.sockets===1 && candidate?.ws.readyState===1 &&
+          title()===scope.title && document.querySelector('.openedChat .messageWrapper')) {
+        connection=candidate.ws; binary=true; version=candidate.ver; sequence=candidate.seq;
+        report.cachedStart=true;
+      }
       if (connection && title()===scope.title && document.querySelector('.openedChat .messageWrapper')) break;
       await new Promise(r=>setTimeout(r,250));
     }
     guard();
     if (!connection || ![10,11].includes(version)) return;
     report.transport = binary ? 'binary' : 'json';
+    report.responseType = connection.binaryType;
     report.stage = 'socket';
     const start = performance.now();
     const result = await readSocketHistory(request, {chatId:scope.chatId,start:0,end:Date.now(),size:100,maxPages:50});
@@ -133,7 +156,8 @@ async function compareOpenChat(scope, collectDom, title) {
     }
     report.stage = 'done';
   } catch (e) {
-    report.error = ['changed','timeout','response','scope'].includes(e.message) ? e.message : 'unsupported';
+    report.error = ['changed','timeout','response','scope','Invalid history response',
+      'Unexpected history record'].includes(e.message) ? e.message : 'unsupported';
   } finally {
     if (window.WebSocket === tracked) window.WebSocket = Native;
     for (const release of cleanup) release();

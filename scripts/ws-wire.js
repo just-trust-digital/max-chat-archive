@@ -90,7 +90,13 @@ function unpackHistory(bytes) {
     if (t >= 217 && t <= 219) return string(uint(1 << (t-217)));
     if (t >= 196 && t <= 201 || t >= 212 && t <= 216) {
       const size = t >= 212 ? 1 << (t-212) : uint(1 << ((t-196)%3));
-      take(size + Number(t >= 199));
+      if (t >= 199 && uint(1) === 1) {
+        const stop = at + size;
+        const inner = read(depth+1);
+        if (at !== stop) throw Error('extension');
+        return inner;
+      }
+      take(size);
       return null; // Opaque binary and extension fields are outside the comparison.
     }
     if (t >= 144 && t < 160 || t === 220 || t === 221) {
