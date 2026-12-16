@@ -1,4 +1,12 @@
 {
-  "updated_at": "2026-10-23",
-  "issues": []
+  "updated_at": "2026-12-16",
+  "issues": [
+    {
+      "title": "В архиве группового чата пропадают даты",
+      "url": "https://github.com/just-trust-digital/max-chat-archive/issues/2",
+      "affected": "0.3.20",
+      "workaround": "Обновите расширение, перезагрузите вкладку MAX и повторите экспорт в новую папку.",
+      "fixed_in": "0.3.22"
+    }
+  ]
 }
