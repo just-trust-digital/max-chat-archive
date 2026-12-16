@@ -123,8 +123,9 @@
     const selected = [...document.querySelectorAll(CHAT_ROWS)].find(row => row.querySelector('.cell--selected'));
     const selectedTitle = selected && comparableTitle(titleOf(selected));
     return () => {
-      const currentSelected = [...document.querySelectorAll(CHAT_ROWS)].find(row => row.querySelector('.cell--selected'));
-      if (comparableTitle(openedTitle()) !== comparableTitle(title) || location.pathname !== route || (selected && (!currentSelected || comparableTitle(titleOf(currentSelected)) !== selectedTitle))) {
+      const rows = [...document.querySelectorAll(CHAT_ROWS)];
+      const currentSelected = rows.find(row => row.querySelector('.cell--selected'));
+      if (comparableTitle(openedTitle()) !== comparableTitle(title) || location.pathname !== route || (selected && (rows.length || !/^\/-?\d+$/.test(route)) && (!currentSelected || comparableTitle(titleOf(currentSelected)) !== selectedTitle))) {
         throw new Error('Открытый чат изменился во время экспорта. Экспорт остановлен без сохранения чужой переписки.');
       }
     };

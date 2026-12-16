@@ -7,7 +7,7 @@ const path = require('node:path');
 function loadContent(document, { instantWait = false, capture = null, runtime = null, pageTimer = setTimeout } = {}) {
   const source = fs.readFileSync(path.join(__dirname, '..', 'content.js'), 'utf8');
   const instrumented = (instantWait ? source.replace(/const wait = ms =>[^\n]+/, 'const wait = () => Promise.resolve();') : source)
-    .replace(/\}\)\(\);\s*$/, 'if (captureOverride) captureButton = captureOverride; globalThis.contentUnderTest = { ArchiveFormat, discover, extract, snapshot, attachmentsOf, exportOpen, openChat, activeChatGuard, mergeOlder, openedTitle, capturePhoto, collectParticipants, collectContact };})();');
+    .replace(/\}\)\(\);\s*$/, 'if (captureOverride) captureButton = captureOverride; globalThis.contentUnderTest = { ArchiveFormat, discover, extract, snapshot, attachmentsOf, exportOpen, openChat, activeChatGuard, currentChatGuard, location, mergeOlder, openedTitle, capturePhoto, collectParticipants, collectContact };})();');
   assert.notEqual(instrumented, source, 'content test seam should load');
   const context = {
     document, MutationObserver: document.MutationObserver,
@@ -646,6 +646,25 @@ test('rerendered selected chat row retains identity despite changed preview text
   assert.doesNotThrow(() => guard());
   selected = makeRow('Другой чат', 'новое сообщение');
   assert.throws(() => guard(), /больше не открыт/);
+});
+
+test('compact mode can hide the entire sidebar only on the same numeric route and title', () => {
+  let title = 'Group';
+  const selected = {querySelector:s=>s==='.cell--selected'?{}:{textContent:'Group'}};
+  let rows = [selected];
+  const api=loadContent({querySelector:()=>({querySelector:()=>({textContent:title})}),querySelectorAll:()=>rows});
+  api.location.pathname='/-42';
+  const guard=api.currentChatGuard();
+  rows=[];
+  assert.doesNotThrow(guard);
+  api.location.pathname='/-43';
+  assert.throws(guard);
+  api.location.pathname='/-42';
+  title='Other';
+  assert.throws(guard);
+  title='Group';
+  rows=[{querySelector:()=>null}];
+  assert.throws(guard);
 });
 
 test('chat archive title excludes changing online member count', () => {
