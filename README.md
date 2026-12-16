@@ -2,9 +2,9 @@
 
 Расширение для сохранения переписки из [веб-версии MAX](https://web.max.ru/) на компьютер.
 
-Проект [Just Trust Digital](https://justtrust.digital). Готовится тестовая версия **0.3.24**. Для скачивания доступна **0.3.23**. Неофициальное расширение, не связано с разработчиками MAX.
+Проект [Just Trust Digital](https://justtrust.digital). Текущая тестовая версия **0.3.24**. Неофициальное расширение, не связано с разработчиками MAX.
 
-[Скачать MAX Архив 0.3.23 для Chrome](https://github.com/just-trust-digital/max-chat-archive/releases/download/v0.3.23/max-archive-0.3.23-test.zip) · [Изменения 0.3.23](docs/releases/v0.3.23.md) · [Сообщить о проблеме](#сообщить-о-проблеме) · [Известные проблемы](KNOWN_ISSUES.md)
+[Скачать MAX Архив 0.3.24 для Chrome](https://github.com/just-trust-digital/max-chat-archive/releases/download/v0.3.24/max-archive-0.3.24-test.zip) · [Изменения 0.3.24](docs/releases/v0.3.24.md) · [Сообщить о проблеме](#сообщить-о-проблеме) · [Известные проблемы](KNOWN_ISSUES.md)
 
 ## Возможности
 
