@@ -78,6 +78,13 @@ async function socketMessages(rows, request, chatId, self, options, guard, names
           options.anonymize ? '' : a.title].filter(Boolean).join(' · ');
         continue;
       }
+      if (a._type === 'POLL') {
+        const choices=(Array.isArray(a.answers)?a.answers:[]).map(answer=>answer?.text).filter(Boolean);
+        const question=a.title || 'Опрос';
+        const poll=[question,...choices.map(choice=>'• '+choice)].join('\n');
+        message.text=[message.text===question?'':message.text,poll].filter(Boolean).join('\n');
+        continue;
+      }
       if (a._type === 'SHARE') {
         if (options.links && /^https?:\/\//i.test(a.url)) message.attachments.push({kind:'file-or-link',url:String(a.url),name:String(a.title || a.url),downloadable:false});
         continue;

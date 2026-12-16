@@ -75,11 +75,20 @@ test('media lookups are scoped and the archive excludes video tokens and disable
 
 test('one inaccessible file, new attachment type or unsafe URL cannot force a history rescan',async()=>{
   const rows=[{...row(7,300),attaches:[
-    {_type:'FILE',fileId:1},{_type:'POLL'},{_type:'PHOTO',baseUrl:'https://example.org/a'},
+    {_type:'FILE',fileId:1},{_type:'UNKNOWN'},{_type:'PHOTO',baseUrl:'https://example.org/a'},
     {_type:'PHOTO',baseUrl:'https://i.oneme.ru/image'}]}, row(8,400)];
   const items=await convert(rows,async()=>{throw Error('private')},'-42',12,{media:true,anonymize:true},()=>{});
   assert.equal(items.length,2);
   assert.deepEqual(items[0].attachments.map(a=>a.resolutionError),['lookup_failed','unsupported_attachment','media_url',undefined]);
   assert.equal(items[0].attachments[3].downloadable,true);
   assert.doesNotMatch(JSON.stringify(items),/private|example.org/);
+});
+
+test('poll question and choices survive without downloading files or exposing voter data',async()=>{
+  const rows=[{...row(7,300),text:'',attaches:[{_type:'POLL',title:'Когда?',answers:[{text:'Сегодня'},{text:'Завтра'}],
+    state:{voterPreviewIds:[7654321]}}]}];
+  const [message]=await convert(rows,async()=>assert.fail('poll does not require file access'),'-42',12,{media:false,anonymize:true},()=>{});
+  assert.equal(message.text,'Когда?\n• Сегодня\n• Завтра');
+  assert.deepEqual(message.attachments,[]);
+  assert.doesNotMatch(JSON.stringify(message),/7654321/);
 });
