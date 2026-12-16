@@ -77,9 +77,9 @@ with sync_playwright() as pw:
                   if(m.type==='checkpoint-end') port.postMessage({type:'checkpoint-ack',token:m.token});
                   if(m.type==='chunk') items.push(...m.messages);
                   if(m.type==='error') reject(Error(m.error));
-                  if(m.type==='result'){clearTimeout(timer);port.disconnect();resolve({items,participants:m.value.participants,history:m.value.history});}
+                  if(m.type==='result'){clearTimeout(timer);globalThis.bannerPort=port;resolve({items,participants:m.value.participants,history:m.value.history});}
                 });
-                port.postMessage({type:'export',id:1,options:{limit:100,from:'2026-12-14',
+                port.postMessage({type:'export',id:1,showStatus:true,index:2,total:20,options:{limit:100,from:'2026-12-14',
                   to:'2026-12-16',media:true,downloadMedia:true,participants:true,reactions:true}});
               });
             }""")
@@ -93,6 +93,29 @@ with sync_playwright() as pw:
                 assert item["direction"] == "out" and item["attachments"][0]["kind"] == "photo"
             else:
                 assert item["text"] == "DOM"
+            banner = page.locator("body > div").last
+            banner.wait_for(state="visible",timeout=3000)
+            worker.evaluate("bannerPort.postMessage({type:'banner',stage:'files',done:75,total:250})")
+            if os.environ.get("MAX_BANNER_QA") and mode=="websocket":
+                dest = Path(os.environ["MAX_BANNER_QA"])
+                dest.mkdir(parents=True,exist_ok=True)
+                for width in [320,768,1280]:
+                    page.set_viewport_size({"width":width,"height":700})
+                    for theme in ["light","dark"]:
+                        page.emulate_media(color_scheme=theme)
+                        page.evaluate("theme=>document.body.style.background=theme==='dark'?'#18191e':'#f1f5fb'",theme)
+                        for stage in ["files","history","save"]:
+                            worker.evaluate("stage=>bannerPort.postMessage({type:'banner',stage,done:75,total:250,count:1549})",stage)
+                            page.wait_for_timeout(100)
+                            box=banner.bounding_box()
+                            assert box["x"]>=10 and box["x"]+box["width"]<=width-10 and box["y"]>0
+                            assert box["y"]+box["height"]<=619
+                            banner.screenshot(path=dest/f"{width}-{theme}-{stage}.png")
+                page.wait_for_timeout(6000)
+                banner.screenshot(path=dest/"waiting.png")
+            worker.evaluate("bannerPort.postMessage({type:'end-run'})")
+            banner.wait_for(state="detached",timeout=3000)
+            worker.evaluate("bannerPort.disconnect()")
             page.close()
     finally:
         ctx.close()

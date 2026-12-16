@@ -842,18 +842,64 @@
     clearInterval(exportBanner.timer);
     exportBanner = null;
   }
-  function showExportStatus(port) {
-    if (exportBanner || !document.body?.append) return;
-    const node = document.createElement('div');
-    node.setAttribute('role','status');
-    node.style.cssText = 'all:initial;position:fixed;z-index:2147483647;inset:auto auto max(82px,env(safe-area-inset-bottom)) 50%;transform:translateX(-50%);pointer-events:none;box-sizing:border-box;max-width:calc(100vw - 24px);width:max-content';
-    const label = document.createElement('div');
-    label.textContent = 'Идёт экспорт · Оставьте MAX открытым';
-    label.style.cssText = 'font:600 14px/1.45 system-ui,sans-serif;color:white;background:#114f89;border:1px solid #78b9fa;border-radius:20px;box-shadow:0 3px 14px #0003;padding:9px 16px;text-align:center';
-    node.attachShadow({mode:'closed'}).append(label);
-    document.body.append(node);
-    const timer = setInterval(() => { if (!chrome.runtime?.id) hideExportStatus(port); }, 2000);
-    exportBanner = {port,node,timer};
+  function bannerProgress(value) {
+    const n=Number(value.count)||0;
+    switch(value.stage) {
+      case 'opening':return ['Открываем чат'];
+      case 'visibility':return ['Ждём открытия вкладки MAX'];
+      case 'participants':return ['Участники · '+(value.memberCount || 0)];
+      case 'waiting':return ['Ждём историю · сообщений '+n];
+      case 'history-ready':return ['История загружена · сообщений '+n];
+      case 'resolving':return ['Адреса файлов',value.fileCount || 0,value.fileTotal];
+      case 'files':return ['Файлы',value.done,value.total];
+      case 'prepare':return ['Готовим переписку'];
+      case 'zip':return ['Собираем ZIP'];
+      case 'folder':return ['Записываем в папку'];
+      case 'save':return ['Сохраняем ZIP'];
+      case 'cancel':return ['Останавливаем экспорт'];
+      default:return ['Загружаем историю · сообщений '+n];
+    }
+  }
+  function updateExportStatus(port,value) {
+    const b=exportBanner;
+    if(!b || b.port!==port) return;
+    const [stage,done,total]=bannerProgress(value);
+    const measured=Number.isInteger(total) && total>0 && Number.isInteger(done);
+    const text=b.prefix+stage+(measured?' · '+done+' из '+total:'');
+    if(text===b.label.textContent) return;
+    b.label.textContent=text;
+    b.track.hidden=!measured;
+    if(measured) b.fill.style.width=Math.max(0,Math.min(100,done/total*100))+'%';
+    b.changed=Date.now();
+    b.tick();
+  }
+  function showExportStatus(port,index,total) {
+    if(exportBanner && exportBanner.port!==port || !document.body?.append) return;
+    if(!exportBanner) {
+      const node=document.createElement('div');
+      node.style.cssText='all:initial;position:fixed;z-index:2147483647;inset:auto auto max(82px,env(safe-area-inset-bottom)) 50%;transform:translateX(-50%);pointer-events:none;box-sizing:border-box;max-width:calc(100vw - 24px);width:max-content';
+      const box=document.createElement('div'), label=document.createElement('div'), hint=document.createElement('div');
+      const track=document.createElement('div'),fill=document.createElement('div');
+      label.setAttribute('role','status');
+      box.style.cssText='font:600 14px/1.35 system-ui,sans-serif;color:white;background:#114f89;border:1px solid #78b9fa;border-radius:16px;box-shadow:0 3px 14px #0003;padding:9px 16px;text-align:center;overflow-wrap:anywhere';
+      hint.style.cssText='font-size:12px;font-weight:400;margin-top:3px;color:#e4f2ff;font-variant-numeric:tabular-nums';
+      track.style.cssText='height:4px;margin-top:7px;background:#ffffff42;border-radius:3px;overflow:hidden';
+      fill.style.cssText='height:100%;background:#a9edff';
+      track.append(fill);box.append(label,hint,track);
+      node.attachShadow({mode:'closed'}).append(box);
+      document.body.append(node);
+      const b={port,node,label,track,fill,changed:Date.now()};
+      b.tick=()=>{
+        if(!chrome.runtime?.id) return hideExportStatus(port);
+        const elapsed=Math.floor((Date.now()-b.changed)/1000);
+        const text='Оставьте MAX открытым'+(elapsed>=5?' · на этом шаге '+elapsed+' с':'');
+        if(hint.textContent!==text) hint.textContent=text;
+      };
+      b.timer=setInterval(b.tick,1000);
+      exportBanner=b;
+    }
+    exportBanner.prefix=total>1?'Чат '+index+' из '+total+' · ':'';
+    updateExportStatus(port,{stage:'opening'});
   }
   chrome.runtime.onConnect.addListener(port => {
     if (port.name !== 'max-export') return;
@@ -873,10 +919,11 @@
     port.onDisconnect?.addListener(() => { hideExportStatus(port); for(const ack of acknowledgements.values()) ack.reject(new Error('Связь со страницей экспорта потеряна.')); acknowledgements.clear(); if (activeOperation?.port === port) { cancelled = true; for (const cancel of captureCancellations) cancel(); } });
     port.onMessage.addListener(async message => {
       if(message.type==='checkpoint-ack') {const ack=acknowledgements.get(message.token); acknowledgements.delete(message.token); if(message.error) {const error=new Error(message.error);error.code='CHECKPOINT_WRITE';ack?.reject(error);} else ack?.resolve(); return;}
+      if (message.type === 'banner') { updateExportStatus(port,message);return; }
       if (message.type === 'end-run') { hideExportStatus(port); return; }
       let ownsOperation = false;
       try {
-        if (message.type === 'cancel') { if (activeOperation?.port !== port) return; cancelled = true; for (const cancelCapture of captureCancellations) cancelCapture(); return; }
+        if (message.type === 'cancel') { updateExportStatus(port,{stage:'cancel'}); if (activeOperation?.port !== port) return; cancelled = true; for (const cancelCapture of captureCancellations) cancelCapture(); return; }
         if (message.type === 'export' || message.type === 'discover') {
           if (activeOperation) { const error = new Error('В этой вкладке MAX уже выполняется экспорт или поиск чатов. Остановите его перед новым запуском.'); error.code='EXPORT_BUSY'; throw error; }
           activeOperation = {port, id:message.id}; ownsOperation = true; cancelled = false;
@@ -884,9 +931,12 @@
         if (message.type === 'discover') port.postMessage({ type: 'result', id: message.id, value: await discover() });
         if (message.type === 'current') port.postMessage({ type: 'result', id: message.id, value: { title: openedTitle() } });
         if (message.type === 'export') {
-          if (message.showStatus) showExportStatus(port);
+          if (message.showStatus) showExportStatus(port,message.index,message.total);
           globalThis.window?.postMessage({marker:'max-archive-download-capture',type:'export-start'},globalThis.location?.origin);
-          const progress = value => port.postMessage({ type: 'progress', id: message.id, value });
+          const progress = value => {
+            updateExportStatus(port,value);
+            port.postMessage({ type: 'progress', id: message.id, value });
+          };
           await waitForVisible(progress, message.chat?.title || openedTitle() || 'MAX', 0);
           const assertActive = message.chat ? await openChat(message.chat, progress) : currentChatGuard();
           const route=globalThis.location?.pathname || '/';

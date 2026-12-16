@@ -353,7 +353,15 @@
     }
     finally { if(overwrite) URL.revokeObjectURL(url);else setTimeout(() => URL.revokeObjectURL(url), 60000); }
   }
-  async function saveZip(zip, filename) { await saveBlob(zip.blob(), filename); }
+  function banner(stage,done,total) {
+    if(!running) return;
+    try {port?.postMessage({type:'banner',stage,done,total});} catch { /* MAX may close while saving locally. */ }
+  }
+  async function saveZip(zip, filename) {
+    const blob=zip.blob();
+    banner('save');
+    await saveBlob(blob, filename);
+  }
   async function run() {
     if (running || recoveryBusy) return;
     let reportTabId = null;
@@ -400,13 +408,14 @@
         rows[index].textContent = `${info?.title || 'Открытый чат'} — чтение истории`;
         stage(`Чат ${index + 1} из ${selected.length}: чтение истории…`);
         try {
-          const result = await call('export', { showStatus:true, chat: info, options: settings }, value => {
+          const result = await call('export', { showStatus:true, index:index+1, total:selected.length, chat: info, options: settings }, value => {
             visibilityPrompt(value.stage === 'visibility');
             const phase = value.stage === 'visibility' ? 'Ожидание показа MAX — откройте вкладку MAX' : value.stage === 'participants' ? `Чтение списка участников: ${value.memberCount || 0}` : value.stage === 'opening' ? 'Открытие чата' : value.stage === 'waiting' ? 'MAX подготавливает историю' : value.stage === 'history-ready' ? 'История прочитана' : value.stage === 'resolving' ? 'Получение адресов файлов' : 'Загрузка истории';
             const files = value.stage === 'resolving' ? `; получение адресов: ${value.fileCount || 0} из ${value.fileTotal || 0}${value.fileName ? `; ${value.fileName}, ${value.fileElapsed || 0} с` : ''}` : '';
             stage(`Чат ${index + 1} из ${selected.length}: ${phase}, найдено ${value.count} сообщений${files}`, value.stage === 'resolving' ? value.fileCount : null, value.fileTotal);
             rows[index].textContent = `${value.title} — ${phase[0].toLowerCase() + phase.slice(1)}, ${value.count} сообщений`;
           }, chat => saveCopy(chat,'history'));
+          banner('prepare');
           stage(`Чат ${index + 1} из ${selected.length}: подготовка сообщений…`);
           if(ArchiveFormat.prepareChat) Object.assign(result,ArchiveFormat.prepareChat(result,settings));
           const unknownDates = result.unknownDates ?? result.messages.filter(message => !ArchiveFormat.dateOf(message)).length;
@@ -420,11 +429,13 @@
           if (settings.media && settings.downloadMedia && !stopped) {
             rows[index].textContent = `${result.title} — загрузка вложений`;
             const total = await downloadMedia(zip, result, path, report, perChat ? 0 : report.mediaBytes, (done, count) => {
+              if(count) banner('files',done,count);
               stage(`Чат ${index + 1} из ${selected.length}: скачивание файлов ${done} из ${count}`, done, count);
             },checkpointId,archiveLimit,settings.maxFileMB*1024*1024);
             chatMediaBytes = perChat ? total : total - report.mediaBytes;
             report.mediaBytes += chatMediaBytes;
           }
+          banner(folder?'folder':'zip');
           await saveCopy(result,'ready');
           stage(`Чат ${index + 1} из ${selected.length}: ${folder?'запись в папку':'создание ZIP'}…`);
           ArchiveFormat.add(zip, path, result, settings.format);
