@@ -718,7 +718,7 @@ test('MAX voice tiles are inventoried even without an audio element',()=>{
 test('available group members are exported with names and roles, and anonymization avoids opening the list',async()=>{
  let opened=false,closed=false,clicks=0;
  const cells=['Катерина','Just Trust','APART BEILIN'].map((name,index)=>({querySelector:selector=>selector.includes('.name')?{textContent:name}:{textContent:index===1?'owner (you)':'admin'}}));
- const panel={querySelector:()=>({}),querySelectorAll:()=>cells};
+ const panel={querySelector:()=>null,querySelectorAll:()=>cells};
  const tab={textContent:'Members',parentElement:panel,click(){}};
  const back={click(){closed=true;}};
  const opener={textContent:'Тест 1 of 3 online',click(){opened=true;clicks++;}};
@@ -769,4 +769,21 @@ test('contact phone comes only from the profile phone field and profile closes',
   assert.equal(await api.collectContact({anonymize:true},()=>{}),null);assert.equal(clicks,1);
   label.textContent='Описание';closed=false;
   assert.equal(await api.collectContact({},()=>{}),null);assert.equal(closed,true);
+});
+
+test('participant lookup never climbs into chat navigation while the member list loads',async()=>{
+  for (const ready of [true,false]) {
+    const cell = name => ({querySelector: s => s.includes('.name') ? {textContent:name}:null});
+    const aside = Array.from({length:20},(_,i)=>cell('Chat '+i));
+    const shell = {querySelector:()=>aside[0],querySelectorAll:()=>aside,matches:()=>false};
+    let polls=0;
+    const people = [cell('Anna'),cell('Boris')];
+    const panel = {parentElement:shell, querySelector:()=>null, querySelectorAll:()=>ready && ++polls>=3?people:[]};
+    const tab = {parentElement:panel,textContent:'Участники',click(){}};
+    const opener = {textContent:'1 из 2 в сети',click(){}};
+    const doc = {body:shell, title:'MAX',querySelector:s=>s==='.openedChat'?null:opener,querySelectorAll:s=>s==='button'?[tab]:s==='button.cell'?aside:[]};
+    const result = await loadContent(doc,{instantWait:true}).collectParticipants({participants:true},()=>{},()=>{});
+    assert.deepEqual(Array.from(result.participants,p=>p.name),ready?['Anna','Boris']:[]);
+    assert.equal(result.participantsStatus,ready?'complete':'unavailable');
+  }
 });

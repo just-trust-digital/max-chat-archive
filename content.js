@@ -635,19 +635,30 @@
       let tab;
       for(let attempt=0;attempt<20;attempt++) {
         await wait(150);assertActive();
-        tab=[...document.querySelectorAll('button')].find(button=>/^(Members|Участники)$/.test(button.textContent.trim()));
+        tab=[...document.querySelectorAll('button')].find(button=>!button.closest?.('.aside, .messageWrapper, [hidden]') && /^(Members|Участники)$/.test(button.textContent.trim()));
         if(tab) break;
       }
       if(!tab) return {participants:[],participantsStatus:'unavailable'};
-      tab.click();await wait(200);
-      let panel=tab.parentElement;
-      while(panel && !panel.querySelector('button.cell .title .name')) panel=panel.parentElement;
-      if(!panel) return {participants:[],participantsStatus:'unavailable'};
+      const previous = new Set(document.querySelectorAll('button.cell'));
+      const unavailable = {participants:[],participantsStatus:'unavailable'};
+      const members = panel => [...panel.querySelectorAll('button.cell')].filter(cell =>
+        !previous.has(cell) && !cell.closest?.('.aside, .messageWrapper, .wrapper--withActions, [hidden], [aria-hidden="true"]') &&
+        cell.querySelector('.title .name') && (!cell.getClientRects || cell.getClientRects().length));
+      tab.click();
+      let panel;
+      for(let attempt=0;attempt<20 && !cancelled && !panel;attempt++) {
+        await wait(150);assertActive();
+        for(let node=tab.parentElement;node && node!==document.body;node=node.parentElement) {
+          if(node.matches?.('.aside, .openedChat, main, #app') || node.querySelector?.('.aside, .openedChat, .wrapper--withActions')) break;
+          if(members(node).length) {panel=node;break;}
+        }
+      }
+      if(!panel) return unavailable;
       const found=new Map();let stable=0;
       for(let round=0;round<200 && !cancelled;round++) {
         await waitForVisible(progress,openedTitle(),0);assertActive();
         const before=found.size;
-        const cells=[...panel.querySelectorAll('button.cell')];
+        const cells=members(panel);
         for(const cell of cells) {
           const name=cell.querySelector('.title .name')?.textContent?.trim();
           if(!name) continue;
@@ -656,9 +667,10 @@
           found.set(name,{name,role,self:own});
         }
         progress({title:openedTitle(),count:0,stage:'participants',memberCount:found.size});
-        if(expected && found.size>=expected) break;
+        if(expected && found.size>expected) return unavailable;
+        if(expected && found.size===expected) break;
         const scroller=cells[0] && scrollParent(cells[0]);
-        if(!scroller) break;
+        if(!scroller || (panel.contains && !panel.contains(scroller))) break;
         const top=scroller.scrollTop;
         scroller.scrollTop+=Math.max(300,scroller.clientHeight*0.8);await wait(200);
         if(found.size===before && Math.abs(scroller.scrollTop-top)<2) stable++;else stable=0;
