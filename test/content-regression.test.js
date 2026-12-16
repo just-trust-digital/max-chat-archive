@@ -123,17 +123,28 @@ test('history cache reads a changed row again and reapplies separators', async (
     disconnect() { closed=true; }
     takeRecords() {
       if (++pass!==2) return [];
-      nodes.unshift(separator('11 октября 2026 г.'),messageRow({text:'older'}));
       return [{target:rows[1], removedNodes:[]}];
     }
   }
-  const api=loadContent({MutationObserver:Observer,title:'MAX',querySelector:s=>s==='.openedChat'?root:null,querySelectorAll:()=>nodes},{instantWait:true});
+  const waits=[];
+  scroller.isConnected=true;
+  scroller.contains=row=>rows.includes(row);
+  scroller.querySelector=()=>nodes[1];
+  scroller.dispatchEvent=()=>{
+    const older=messageRow({text:'older'});
+    const query=older.querySelector;
+    older.querySelector=s=>s.startsWith('time,')?{textContent:'12:00'}:s==='.bubbleContent'?{}:query(s);
+    nodes.unshift(separator('11 октября 2026 г.'),older);
+  };
+  const runtime={onConnect:{addListener(){}},sendMessage:async ({ms})=>{waits.push(ms);return {ok:true};}};
+  const api=loadContent({MutationObserver:Observer,title:'MAX',querySelector:s=>s==='.openedChat'?root:null,querySelectorAll:()=>nodes},{runtime});
   const chat=await api.exportOpen({limit:6,media:false},()=>{});
   assert.equal(reads,6);
   assert.equal(chat.messages.length,6);
   assert.equal(chat.messages[0].dateLabel,'11 октября 2026 г.');
   assert.equal(chat.messages[1].dateLabel,'12 октября 2026 г.');
   assert.equal(closed,true);
+  assert.deepEqual(waits,[500,100,80]);
 });
 
 test('history alignment keeps the strongest overlap and skips the collected tail', () => {

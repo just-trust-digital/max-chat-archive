@@ -433,6 +433,25 @@
     else scroller.scrollTop -= distance; // Reversed panes can use negative coordinates.
     scroller.dispatchEvent?.(new Event('scroll', { bubbles: true }));
   }
+  async function loadOlderPage(scroller) {
+    const first = scroller.querySelector?.('.messageWrapper');
+    scrollHistoryUp(scroller);
+    if (!first) return wait(450);
+    const started = Date.now();
+    await wait(100);
+    const head = scroller.querySelector('.messageWrapper');
+    // Only shorten the wait for an actual prepend with a stable overlap.
+    // Recycled panes, loading indicators and incomplete rows keep the full delay.
+    if (head && head !== first && scroller.contains(first) && !historyLoading()) {
+      await wait(80);
+      if (scroller.isConnected && scroller.contains(first) &&
+          scroller.querySelector('.messageWrapper') === head &&
+          head.querySelector('time, .meta--text, .bubbleContent > .meta')?.textContent?.trim() &&
+          head.querySelector('.bubbleContent') && !historyLoading()) return;
+    }
+    const remaining = 450 - (Date.now() - started);
+    if (remaining > 0) await wait(remaining);
+  }
   async function resolveHistoryAttachments(messages, options, progress, title, assertActive, checkpoint = async () => {}) {
     const mediaKey = item => JSON.stringify([item.dateLabel, item.time, item.direction, item.text?.replace(/\s+/g, ' ').trim()]);
     const targets = new Map();
@@ -551,9 +570,8 @@
       scroller = liveScroller;
       const previousTop = scroller.scrollTop;
       const connected = scroller.isConnected !== false;
-      scrollHistoryUp(scroller);
       const waitStarted = Date.now();
-      await wait(450);
+      await loadOlderPage(scroller);
       if (document.visibilityState === 'hidden') { stable=0; continue; }
       assertActive();
       const afterScroller = historyScroller();
