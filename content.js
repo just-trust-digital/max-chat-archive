@@ -513,12 +513,86 @@
     const failedFiles = messages.filter(item => (!options.from && !options.to) || ArchiveFormat.inPeriod(item, options)).flatMap(item => item.attachments).filter(item => item.source === 'photo-tile' || item.source === 'download-button').length;
     return { neededMessages, unresolvedMessages: targets.size, failedFiles, scrollAttempts };
   }
+  async function socketExport(options, progress, assertActive, title) {
+    const path = location.pathname;
+    const start = options.from ? new Date(options.from+'T00:00:00').getTime() : 0;
+    const end = options.to ? new Date(options.to+'T23:59:59.999').getTime() : Date.now();
+    const began=Date.now();
+    const {port1,port2} = new MessageChannel();
+    const messages=[];
+    let timer, poll;
+    try {
+      return await new Promise((resolve,reject)=>{
+        const check=()=>{
+          assertActive();
+          if (cancelled || path!==location.pathname) throw Error('changed');
+        };
+        const reset=ms=>{
+          clearTimeout(timer);
+          timer=setTimeout(()=>reject(Error('timeout')),ms);
+        };
+        poll=setInterval(()=>{try { check(); } catch(e) { reject(e); }},300);
+        reset(12000);
+        port1.onmessage=({data})=>{
+          try {
+            check();
+            reset(15000);
+            if (data.type==='alive') return;
+            if (data.type==='progress') {
+              progress({title,count:data.count,stage:'history',limit:options.limit});
+            } else if (data.type==='batch') {
+              if (!Array.isArray(data.items) || messages.length+data.items.length>options.limit) throw Error('count');
+              for (const item of data.items) {
+                if (!ArchiveFormat.dateOf(item) || !ArchiveFormat.inPeriod(item,options) ||
+                    !Array.isArray(item.attachments) || typeof item.text!=='string') throw Error('shape');
+                for (const a of item.attachments) {
+                  if (a.inlineData || a.localPath || a.posterPath || !/^https?:\/\//i.test(a.url)) throw Error('media');
+                }
+                messages.push(item);
+              }
+            } else if (data.type==='done' && data.count===messages.length && data.count>0) {
+              const reason=data.reason==='crossed_start'?'period_start':data.reason;
+              if (!['top','period_start','message_limit'].includes(reason)) throw Error('boundary');
+              resolve({title,messages,complete:reason==='top',reason,gaps:0,
+                history:{method:'websocket',pages:data.pages,scrollAttempts:0,elapsedMs:Date.now()-began}});
+            } else reject(Error(data.reason || 'unavailable'));
+          } catch(e) { reject(e); }
+        };
+        const {limit,links,media,mediaTypes,anonymize,reactions}=options;
+        window.postMessage({type:'max-archive-read-history-v1',path,
+          options:{start,end,limit,links,media,mediaTypes,anonymize,reactions}},location.origin,[port2]);
+      });
+    } finally {
+      clearInterval(poll);
+      clearTimeout(timer);
+      port1.postMessage('stop');
+      port1.close();
+    }
+  }
   async function exportOpen(options, progress, assertActive = () => {}, checkpoint = async () => {}) {
     assertActive();
     const root = document.querySelector('.openedChat');
     if (!root) throw new Error('Открытый чат не найден. Выберите переписку в MAX.');
     const title = openedTitle();
     const initialVisibilityWait = await waitForVisible(progress, title, 0);
+    let fallback;
+    if (globalThis.location?.origin==='https://web.max.ru' && /^\/-?\d+$/.test(location.pathname) &&
+        typeof MessageChannel!=='undefined' && typeof ArchiveFormat!=='undefined') {
+      let fast;
+      try { fast=await socketExport(options,progress,assertActive,title); }
+      catch(e) {
+        assertActive();
+        if (cancelled) throw Error('Остановлено пользователем.');
+        fallback=['timeout','boundary','connection','decode','unsupported_attachment','media_url','media','shape'].includes(e.message)
+          ? e.message : 'unavailable';
+      }
+      if (fast) {
+        assertActive();
+        await checkpoint({...fast,complete:false,reason:'checkpoint'});
+        progress({title,count:fast.messages.length,stage:'history-ready',reason:fast.reason});
+        return fast;
+      }
+    }
     let scroller = null;
     for (let attempt = 0; attempt < 20; attempt++) {
       scroller = historyScroller();
@@ -531,7 +605,10 @@
     assertActive();
     const reader = historyReader(root);
     try {
-      return await collectHistory(reader, scroller, title, initialVisibilityWait, options, progress, assertActive, checkpoint);
+      const result=await collectHistory(reader, scroller, title, initialVisibilityWait, options, progress, assertActive, checkpoint);
+      result.history.method='scroll';
+      if (fallback) result.history.fallback=fallback;
+      return result;
     } finally { reader.close(); }
   }
   async function collectHistory(reader, scroller, title, initialVisibilityWait, options, progress, assertActive, checkpoint) {

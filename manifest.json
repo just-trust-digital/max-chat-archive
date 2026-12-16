@@ -36,7 +36,11 @@
         "https://web.max.ru/*"
       ],
       "js": [
-        "download-bridge.js"
+        "download-bridge.js",
+        "scripts/ws-wire.js",
+        "scripts/ws-history.js",
+        "socket-messages.js",
+        "socket-bridge.js"
       ],
       "run_at": "document_start",
       "world": "MAIN"

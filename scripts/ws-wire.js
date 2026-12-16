@@ -1,11 +1,11 @@
-// Restricted MessagePack subset for the local history experiment.
-// Only history queries are encoded. Keep 64-bit identifiers lossless.
-function packHistory(seq, payload, version = 10) {
-  const data = new Uint8Array(512);
+// Restricted MessagePack subset. Only encode read operations used by export.
+function packHistory(seq, payload, version = 10, opcode = 49) {
+  if (![32,49,83,88].includes(opcode)) throw Error('operation');
+  const data = new Uint8Array(8192);
   const view = new DataView(data.buffer);
   data[0] = version;
   view.setUint16(2, seq);
-  view.setUint16(4, 49);
+  view.setUint16(4, opcode);
   let at = 10;
   const entries = Object.entries(payload);
   if (entries.length > 15) throw Error('fields');
@@ -15,9 +15,26 @@ function packHistory(seq, payload, version = 10) {
     data[at++] = 160 + key.length;
     for (const ch of key) data[at++] = ch.charCodeAt(0);
     if (typeof value === 'boolean') data[at++] = value ? 195 : 194;
-    else if (key === 'chatId' || key === 'from') {
+    else if (key === 'contactIds') {
+      if (!Array.isArray(value) || value.length > 100) throw Error('contacts');
+      data[at++] = 220;
+      view.setUint16(at,value.length); at+=2;
+      for (const id of value) {
+        data[at++] = 211;
+        view.setBigInt64(at,BigInt(id)); at+=8;
+      }
+    } else if (key === 'token') {
+      const bytes = new TextEncoder().encode(value);
+      if (bytes.length > 4096) throw Error('size');
+      data[at++] = 218;
+      view.setUint16(at,bytes.length); at+=2;
+      data.set(bytes,at); at+=bytes.length;
+    } else if (['chatId','from','fileId','videoId','messageId'].includes(key)) {
       data[at++] = 211;
-      view.setBigInt64(at, BigInt(value));
+      const n = BigInt(value);
+      if (n < -(1n<<63n) || n >= (1n<<64n)) throw Error('id');
+      if (n >= (1n<<63n)) data[at-1] = 207;
+      view.setBigInt64(at, n);
       at += 8;
     } else if (Number.isInteger(value) && value >= 0 && value <= 127) data[at++] = value;
     else throw Error('value');
