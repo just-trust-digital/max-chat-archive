@@ -17,7 +17,7 @@ test('legacy skipped media reasons separate size from address and network failur
  assert.equal(format.mediaIssue({reason:'Файл больше 1 МБ',code:'archive_limit'}).code,'archive_limit');
 });
 
-test('local report links use the actual archive layout, including extracted ZIP folders', () => {
+test('local report links use the actual archive layout, including standalone previews', () => {
  const chat={path:'001-Plan #1',archiveFile:'max-archive-001-Plan #1.zip',participants:2,hasContact:true,complete:true};
  const report={chats:[chat],options:{split:'by-chat'}};
  const local=format.reportHtml(report);
@@ -25,7 +25,14 @@ test('local report links use the actual archive layout, including extracted ZIP 
  assert.ok(local.includes('href="001-Plan%20%231/messages.html#participants"'));
  assert.ok(local.includes('href="001-Plan%20%231/messages.html#contact"'));
  const split=format.reportHtml(report,{separate:true});
- assert.ok(split.includes('href="max-archive-001-Plan%20%231/001-Plan%20%231/messages.html"'));
+ assert.doesNotMatch(split,/messages\.html/);
+ const preview=format.reportHtml({chats:[{...chat,previewFile:'max-archive-001-Plan #1.html'}]},{separate:true});
+ assert.ok(preview.includes('href="max-archive-001-Plan%20%231.html#participants"'));
+ const page=format.previewHtml({title:'Чат',messages:[{attachments:[{localPath:'media/test.png',name:'Фото'}]}],participants:[{name:'<Test>'}]});
+ assert.match(page,/id="participants"/);
+ assert.match(page,/&lt;Test&gt;/);
+ assert.doesNotMatch(page,/<details|src="media|<script/);
+ assert.ok(page.includes('href="max-archive-summary.html"'));
  assert.ok(split.includes('href="max-archive-001-Plan%20%231.zip"'));
  for(const path of ['../foo','//example.org','https://example.org','a\\b','..']) {
   assert.doesNotMatch(format.reportHtml({chats:[{path}]}),/href="[^"]*messages.html/);

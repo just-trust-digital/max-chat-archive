@@ -129,7 +129,9 @@
     const folder=$('destination')?.value==='folder';
     start.textContent=folder?'Сохранить в папку':'Скачать ZIP';
     $('split').disabled=folder;
-    if($('destination-hint')) $('destination-hint').textContent=folder?'В Загрузках создаётся отдельная папка с index.html, переписками и файлами. Распаковка не нужна.':'ZIP нужно распаковать перед просмотром.';
+    if($('destination-hint')) $('destination-hint').textContent=folder?'В Загрузках создаётся отдельная папка с index.html, переписками и файлами. Распаковка не нужна.':$('split').value==='by-chat' && $('format').value.includes('html')?'Рядом с ZIP сохранится HTML с текстом переписки. Вложения останутся в архиве.':'Для просмотра распакуйте ZIP.';
+    if ($('open-result')) $('open-result').textContent = folder ? 'Откройте index.html в папке экспорта.' :
+      $('split').value==='by-chat' && $('format').value.includes('html') ? 'Для просмотра откройте max-archive-summary.html.' : 'После распаковки откройте index.html.';
     if($('download-hint')) $('download-hint').textContent=$('download-media').checked===false?'Внешние ссылки требуют интернета и могут перестать работать.':'Для оффлайн доступа.';
   }
   function recoveryControls(disabled) {$('recovery-list')?.querySelectorAll('button').forEach(button=>{button.disabled=disabled;});for(const id of ['settings-tab','history-tab']) if($(id)) $(id).disabled=disabled;}
@@ -420,7 +422,16 @@
           if (perChat) {
             ArchiveFormat.addIndex(zip,[summary],settings.format);
             zip.add('report.json', JSON.stringify({ ...report, chats: [summary], skippedMedia: report.skippedMedia.slice(skippedBefore), convertedImages:(report.convertedImages || []).slice(convertedBefore), conversionErrors:(report.conversionErrors || []).slice(conversionErrorsBefore), mediaBytes: chatMediaBytes }, null, 2));
-            await saveZip(zip, `max-archive-${path}.zip`);
+            await saveZip(zip, summary.archiveFile);
+            if (settings.format.includes('html') && ArchiveFormat.previewHtml) {
+              const name = `max-archive-${path}.html`;
+              try {
+                await saveBlob(new Blob([ArchiveFormat.previewHtml(result)], {type:'text/html;charset=utf-8'}), name);
+                summary.previewFile = name;
+              } catch {
+                report.errors.push({...identity, chat:result.title, error:'HTML для просмотра не сохранён. Распакуйте ZIP и откройте index.html.'});
+              }
+            }
           }
           report.chats.push(summary);
           if(directory) {ArchiveFormat.addIndex(directory,report.chats,settings.format);directory.add('report.json',JSON.stringify(report,null,2));await directory.flush();}
@@ -608,6 +619,8 @@
     $('max-'+name+'-range')?.addEventListener('input',()=>{$('max-'+name+'-mb').value=$('max-'+name+'-range').value;});
     $('max-'+name+'-mb')?.addEventListener('input',updateSizeControls);
   }
+  $('split')?.addEventListener('change', updateDestination);
+  $('format')?.addEventListener('change', updateDestination);
   $('destination')?.addEventListener('change',updateDestination);
   $('download-mode')?.addEventListener('change',syncDownloadMode);
   $('settings-tab')?.addEventListener('click',()=>showView('settings'));

@@ -3,7 +3,7 @@
   "incognito": "not_allowed",
   "name": "MAX Архив",
   "version": "0.3.22",
-  "version_name": "0.3.22-dev.20261216.4",
+  "version_name": "0.3.22-dev.20261216.5",
   "description": "Локальный экспорт чатов MAX с сообщениями и вложениями",
   "permissions": [
     "storage",
