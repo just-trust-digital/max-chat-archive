@@ -3,14 +3,15 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 
-test('export activates MAX before reading and returns to its report after saving', async () => {
+for (const split of ['by-chat','combined']) test('one download with an internal index and report: '+split, async () => {
   const nodes = new Map();
   const node = id => {
     if (!nodes.has(id)) nodes.set(id, { value: '', style: {}, checked: false, addEventListener() {}, querySelectorAll: () => [], replaceChildren() {}, append() {}, removeAttribute() {} });
     return nodes.get(id);
   };
   Object.assign(node('limit'), { value: '10000' });
-  node('split').value = 'by-chat';
+  node('split').value = split;
+  const files=[];
   node('format').value = 'html-json';
   const events = [];
   const downloads = [];
@@ -33,8 +34,8 @@ test('export activates MAX before reading and returns to its report after saving
       storage: { local: { set: async () => {} } }, runtime: { getManifest: () => ({ version: 'test' }) },
       downloads: { download: async options => { downloads.push(options.filename); events.push('saved'); return 7; } }
     },
-    ArchiveFormat: { filter: messages => messages, safeName: value => value, add() {}, addIndex() {}, reportHtml: report => { assert.equal(report.stopped, false); return '<h1>Итоги экспорта MAX</h1>'; } },
-    ZipArchive: class { add() {} blob() { return new Blob(['archive']); } }
+    ArchiveFormat: { filter: messages => messages, safeName: value => value, add() {}, addIndex(zip) {zip.add('index.html','');}, reportHtml: report => { assert.equal(report.stopped, false); return '<h1>Итоги экспорта MAX</h1>'; } },
+    ZipArchive: class { add(name) {files.push(name);} blob() { return new Blob(['archive']); } }
   };
   vm.runInNewContext(source, context);
   await context.runTest();
@@ -42,7 +43,9 @@ test('export activates MAX before reading and returns to its report after saving
   assert.ok(events.indexOf('active:7') < events.indexOf('export'), 'activate MAX before starting content work');
   assert.ok(events.indexOf('active:10') > events.indexOf('saved'), 'return after saving');
   assert.equal(node('progress-text').textContent, 'Экспорт завершён');
-  assert.ok(downloads.some(name => name.endsWith('/max-archive-summary.html')));
+  assert.equal(downloads.length,1);
+  assert.match(downloads[0],/\.zip$/);
+  assert.deepEqual(files.sort(),['index.html','report.html','report.json']);
 });
 
 test('disconnected MAX tab consumes lastError and reconnects on the next request',async()=>{

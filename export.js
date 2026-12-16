@@ -39,7 +39,7 @@
     blob(){return this.writer.blob();}
     flush(){return this.writer.flush();}
   }
-  const defaults = { format: 'html-json', split: 'by-chat', destination:'zip', maxFileMB:25, maxArchiveMB:250, media: true, downloadMedia: true, links: true, reactions: true, limit: 10000 };
+  const defaults = { format: 'html-json', split: 'combined', destination:'zip', maxFileMB:25, maxArchiveMB:250, media: true, downloadMedia: true, links: true, reactions: true, limit: 10000 };
 
   function note(message, error = false) { status.hidden=historyView && !error;status.textContent = message; status.style.color = '';status.setAttribute?.('data-error',String(error)); }
   let pendingReportId = null;
@@ -138,10 +138,11 @@
     const folder=$('destination')?.value==='folder';
     start.textContent=folder?'Сохранить в папку':'Скачать ZIP';
     $('split').disabled=folder;
-    if($('destination-hint')) $('destination-hint').textContent=folder?'В Загрузках создаётся отдельная папка с index.html, переписками и файлами. Распаковка не нужна.':$('split').value==='by-chat' && $('format').value.includes('html')?'Рядом с ZIP сохранится HTML с текстом переписки. Вложения останутся в архиве.':'Для просмотра распакуйте ZIP.';
-    if ($('open-result')) $('open-result').textContent = folder ? 'Откройте index.html в папке экспорта.' :
-      $('split').value==='by-chat' && $('format').value.includes('html') ? 'Для просмотра откройте max-archive-summary.html.' : 'После распаковки откройте index.html.';
-    if($('download-hint')) $('download-hint').textContent=$('download-media').checked===false?'Внешние ссылки требуют интернета и могут перестать работать.':'Для оффлайн доступа.';
+    if($('destination-hint')) $('destination-hint').textContent=folder?'Папка появится в Загрузках.':'';
+    if($('destination-hint')) $('destination-hint').hidden=!folder;
+    if($('open-result')) $('open-result').textContent = folder ? 'Откройте index.html в папке экспорта.' :
+      $('split').value==='by-chat' ? 'Распакуйте ZIP нужного чата и откройте index.html.' : 'Распакуйте ZIP и откройте index.html.';
+    if($('download-hint')) $('download-hint').textContent=$('download-media').checked===false?'Внешние ссылки требуют интернета и могут перестать работать.':'Сохранённые файлы доступны без интернета.';
   }
   function recoveryControls(disabled) {$('recovery-list')?.querySelectorAll('button').forEach(button=>{button.disabled=disabled;});for(const id of ['settings-tab','history-tab']) if($(id)) $(id).disabled=disabled;}
   function scope() { return document.querySelector('input[name="scope"]:checked').value; }
@@ -431,17 +432,13 @@
           const summary = { ...identity, sourceUrl:result.sourceUrl || null, dateFrom:dates[0] || null,dateTo:dates.at(-1) || null,archiveFile:perChat?`max-archive-${path}.zip`:path, title: result.title, path, messages: result.messages.length, complete: result.complete, reason: result.reason, gaps: result.gaps, unknownDates, hasContact:!!result.contact?.phone, participants:result.participants?.length || 0,participantsStatus:result.participantsStatus || 'unavailable', history: result.history };
           if (perChat) {
             ArchiveFormat.addIndex(zip,[summary],settings.format);
-            zip.add('report.json', JSON.stringify({ ...report, chats: [summary], skippedMedia: report.skippedMedia.slice(skippedBefore), convertedImages:(report.convertedImages || []).slice(convertedBefore), conversionErrors:(report.conversionErrors || []).slice(conversionErrorsBefore), mediaBytes: chatMediaBytes }, null, 2));
+            const localReport = { ...report, chats: [summary], errors: [], stopped,
+              skippedMedia: report.skippedMedia.slice(skippedBefore),
+              convertedImages:(report.convertedImages || []).slice(convertedBefore),
+              conversionErrors:(report.conversionErrors || []).slice(conversionErrorsBefore), mediaBytes: chatMediaBytes };
+            if(settings.format.includes('html')) zip.add('report.html',ArchiveFormat.reportHtml(localReport));
+            zip.add('report.json', JSON.stringify(localReport, null, 2));
             await saveZip(zip, summary.archiveFile);
-            if (settings.format.includes('html') && ArchiveFormat.previewHtml) {
-              const name = `max-archive-${path}.html`;
-              try {
-                await saveBlob(new Blob([ArchiveFormat.previewHtml(result)], {type:'text/html;charset=utf-8'}), name);
-                summary.previewFile = name;
-              } catch {
-                report.errors.push({...identity, chat:result.title, error:'HTML для просмотра не сохранён. Распакуйте ZIP и откройте index.html.'});
-              }
-            }
           }
           report.chats.push(summary);
           if(directory) {ArchiveFormat.addIndex(directory,report.chats,settings.format);directory.add('report.json',JSON.stringify(report,null,2));await directory.flush();}
@@ -457,25 +454,26 @@
       }
       if(directory) {ArchiveFormat.addIndex(directory,report.chats,settings.format);directory.add('report.json',JSON.stringify(report,null,2));await directory.flush();}
       report.stopped = stopped;
-      if (report.chats.length || report.errors.length) {
+      if (report.chats.length) {
         stage('Сохранение отчёта…');
         if(directory) {
           if(settings.format.includes('html')) {directory.add('report.html',ArchiveFormat.reportHtml(report));await directory.flush();}
           stage('Папка сохранена');
-        } else if (perChat) {
-          if(settings.format.includes('html')) await saveBlob(new Blob([ArchiveFormat.reportHtml(report,{separate:true})],{type:'text/html;charset=utf-8'}),'max-archive-summary.html');
-          if (selected.length > 1 || report.errors.length) await saveBlob(new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' }), 'max-archive-summary.json');
-        } else {
+        } else if (!perChat) {
           ArchiveFormat.addIndex(combinedZip,report.chats,settings.format);
           if(settings.format.includes('html')) combinedZip.add('report.html',ArchiveFormat.reportHtml(report));
           combinedZip.add('report.json', JSON.stringify(report, null, 2));
           await saveZip(combinedZip, `max-archive-${new Date().toISOString().slice(0, 10)}.zip`);
         }
+        if (!seriousReported && $('report-prompt')) $('report-prompt').hidden=true;
         const unknown = report.chats.reduce((n,chat)=>n+(chat.unknownDates || 0),0);
         const dateNotice = unknown ? ' ' + ArchiveFormat.dateNotice(unknown, settings) : '';
         note(`${directory?`Папка ${directory.name} сохранена. Откройте index.html.`:'ZIP сохранён.'} Чатов: ${report.chats.length}; ошибок: ${report.errors.length}; пропущенных файлов: ${report.skippedMedia.length}${ArchiveFormat.mediaSummary && report.skippedMedia.length?' ('+ArchiveFormat.mediaSummary(report.skippedMedia)+')':''}; ошибок JPG: ${report.conversionErrors?.length || 0}.${dateNotice}`);
         stage(stopped ? 'Экспорт остановлен' : 'Экспорт завершён');
-      } else note(report.errors[0]?.error || 'Нет данных для архива.', true);
+      } else {
+        stage(stopped ? 'Экспорт остановлен' : 'Нет сохранённых чатов');
+        note(report.errors[0]?.error || 'Нет данных для архива.', true);
+      }
     } catch (error) { await queueUnexpected(error); note(error.message,true); }
     finally {
       try { port?.postMessage({type:'end-run'}); } catch { /* tab closed */ }
