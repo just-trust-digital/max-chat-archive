@@ -39,7 +39,7 @@
     blob(){return this.writer.blob();}
     flush(){return this.writer.flush();}
   }
-  const defaults = { format: 'html-json', split: 'combined', destination:'zip', maxFileMB:25, maxArchiveMB:250, media: true, downloadMedia: true, links: true, reactions: true, limit: 10000 };
+  const defaults = { format: 'html-json', split: 'combined', destination:'zip', maxFileMB:100, maxArchiveMB:250, media: true, downloadMedia: true, links: true, reactions: true, limit: 10000 };
 
   function note(message, error = false) { status.hidden=historyView && !error;status.textContent = message; status.style.color = '';status.setAttribute?.('data-error',String(error)); }
   let pendingReportId = null;
@@ -257,7 +257,7 @@
     try {return await Promise.race([work,new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('Превышено время преобразования JPG')),15000);})]);}
     finally {clearTimeout(timer);}
   }
-  async function downloadMedia(zip, chat, path, report, initialBytes, onProgress, checkpointId = null, byteLimit = 250 * 1024 * 1024, fileLimit = 25 * 1024 * 1024, cachedFiles = [], namePrefix = '') {
+  async function downloadMedia(zip, chat, path, report, initialBytes, onProgress, checkpointId = null, byteLimit = 250 * 1024 * 1024, fileLimit = defaults.maxFileMB * 1024 * 1024, cachedFiles = [], namePrefix = '') {
     let total = initialBytes;
     const failure=(attachment,reason,extra={})=>{const message=chat.messages.find(item=>item.attachments.includes(attachment));return {chatId:chat.chatId || null,chat:chat.title,path,url:attachment.url,name:attachment.name,messageId:message?.id || null,messageDate:message?.date || null,messageTime:message?.time || null,reason,...extra};};
     const used = new Map(cachedFiles.map(file=>[file.url,file.localPath])), imageDetails = new Map(cachedFiles.map(file=>[file.url,Object.fromEntries(['mimeType','sourceMimeType','originalLocalPath','imageConversion','imageConversionError'].filter(key=>file[key]!==undefined).map(key=>[key,file[key]]))]));
@@ -389,7 +389,7 @@
         log.append(item);
         return item;
       });
-      await chrome.storage.local.set({ settings });
+      await chrome.storage.local.set({ settings: {...settings, fileLimitVersion: 1} });
       reportTabId = (await chrome.tabs.getCurrent())?.id ?? null;
       // MAX needs an active tab: background timer throttling can consume the
       // history deadline before even one screenful has been traversed.
@@ -511,7 +511,7 @@
       const files=await durable.files(id), zip=new ZipArchive();
       const chat=ArchiveFormat.prepareChat?ArchiveFormat.prepareChat(saved.chat,saved.settings):saved.chat;
       const byUrl=new Map(files.map(file=>[file.url,file]));
-      const voiceLimit=(saved.settings.maxFileMB || 25)*1024*1024;
+      const voiceLimit=(saved.settings.maxFileMB || defaults.maxFileMB)*1024*1024;
       let recoveredVoices=0;
       chat.messages=ArchiveFormat.filter(chat.messages,saved.settings);
       for(const message of chat.messages) for(const attachment of message.attachments) {
@@ -609,12 +609,17 @@
       }
     } catch(error) {if($('recovery-empty')) $('recovery-empty').hidden=true;note(`Сохранённые копии недоступны: ${error.message}`,true);}
   }
+  function initialFileLimit(saved) {
+    // Older versions saved the default on every export, without an explicit-choice flag.
+    if (!saved.fileLimitVersion && Number(saved.maxFileMB) === 25) return defaults.maxFileMB;
+    return saved.maxFileMB ?? defaults.maxFileMB;
+  }
   async function init() {
     await renderRecovery();
     try {
       const saved = (await chrome.storage.local.get('settings')).settings || defaults;
       for (const key of ['format', 'split', 'destination', 'from', 'to', 'limit', 'maxFileMB', 'maxArchiveMB']) if (saved[key] != null && $(key)) $(key).value = saved[key];
-      if($('max-file-mb')) $('max-file-mb').value=saved.maxFileMB ?? defaults.maxFileMB;
+      if($('max-file-mb')) $('max-file-mb').value=initialFileLimit(saved);
       if($('max-archive-mb')) $('max-archive-mb').value=saved.maxArchiveMB ?? defaults.maxArchiveMB;
       updateSizeControls();
       for (const [key, id] of [['anonymize','anonymize'],['participants','participants'],['media', 'media'], ['downloadMedia', 'download-media'], ['links', 'links'], ['reactions', 'reactions']]) if($(id)) $(id).checked = saved[key] ?? (key==='participants'?true:defaults[key]);

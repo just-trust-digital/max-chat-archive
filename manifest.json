@@ -2,8 +2,8 @@
   "manifest_version": 3,
   "incognito": "not_allowed",
   "name": "MAX Архив",
-  "version": "0.3.23",
-  "version_name": "0.3.23-dev.20261217.2",
+  "version": "0.3.24",
+  "version_name": "0.3.24",
   "description": "Локальный экспорт чатов MAX с сообщениями и вложениями",
   "permissions": [
     "storage",

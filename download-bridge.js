@@ -90,7 +90,7 @@
     if (type === 'cancel' && active?.nonce === nonce) { disarm(); return; }
     if (type !== 'arm' || typeof nonce !== 'string' || nonce.length > 100) return;
     disarm();
-    active = { nonce, mode, maxBytes:Number.isFinite(maxBytes)?Math.min(2000*1024*1024,Math.max(1,maxBytes)):25*1024*1024, timer: setTimeout(disarm, 16000) };
+    active = { nonce, mode, maxBytes:Number.isFinite(maxBytes)?Math.min(2000*1024*1024,Math.max(1,maxBytes)):100*1024*1024, timer: setTimeout(disarm, 16000) };
     HTMLAnchorElement.prototype.click = captureClick;
     if(mode==='voice' && mediaPrototype) mediaPrototype.play=captureAudioPlay;
     window.postMessage({ marker, type: 'ready', nonce }, location.origin);
